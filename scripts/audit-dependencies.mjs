@@ -1,79 +1,184 @@
 import { spawnSync } from 'node:child_process';
-
-const npmCli = process.env.npm_execpath;
-if (!npmCli) {
-  console.error('Run this check through npm: npm run audit:dependencies.');
-  process.exit(2);
-}
-
-const result = spawnSync(process.execPath, [npmCli, 'audit', '--json'], {
-  encoding: 'utf8',
-  windowsHide: true,
-});
-
-if (result.error) {
-  const code = result.error.code ?? 'unknown';
-  console.error(`npm audit could not start (code: ${code}).`);
-  process.exit(2);
-}
-
-let report;
-try {
-  report = JSON.parse(result.stdout ?? '');
-} catch {
-  console.error('npm audit did not return a readable JSON report; dependency status is unknown.');
-  process.exit(2);
-}
-
-if (report.error) {
-  const code = report.error.code ?? 'unknown';
-  console.error(`npm audit could not retrieve advisory data (code: ${code}).`);
-  process.exit(2);
-}
-
-if (!report.vulnerabilities || !report.metadata?.vulnerabilities) {
-  console.error('npm audit returned an incomplete report; dependency status is unknown.');
-  process.exit(2);
-}
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const severities = ['critical', 'high', 'moderate', 'low', 'info'];
-const counts = {
-  production: Object.fromEntries(severities.map((severity) => [severity, 0])),
-  development: Object.fromEntries(severities.map((severity) => [severity, 0])),
-};
-const findings = { production: [], development: [] };
+const blockingSeverities = ['critical', 'high'];
 
-for (const [name, vulnerability] of Object.entries(report.vulnerabilities)) {
-  const group = vulnerability.dev ? 'development' : 'production';
-  const severity = severities.includes(vulnerability.severity) ? vulnerability.severity : 'info';
-  counts[group][severity] += 1;
-  findings[group].push(`${name} (${severity})`);
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-const formatCounts = (group) =>
-  severities
-    .filter((severity) => counts[group][severity] > 0)
-    .map((severity) => `${severity}: ${counts[group][severity]}`)
-    .join(', ') || 'none';
+function auditError(message) {
+  throw new Error(message);
+}
 
-console.log('Dependency audit findings:');
-console.log(`  Production: ${formatCounts('production')}`);
-console.log(`  Development: ${formatCounts('development')}`);
+export function parseAuditResult(result, label) {
+  if (!isRecord(result)) auditError(`${label} audit did not return a process result.`);
+  if (result.error) {
+    const code = result.error.code ?? 'unknown';
+    auditError(`${label} npm audit could not start (code: ${code}).`);
+  }
+  if (result.signal || ![0, 1].includes(result.status)) {
+    auditError(`${label} npm audit could not retrieve a complete report.`);
+  }
 
-for (const group of ['production', 'development']) {
-  if (findings[group].length > 0) {
-    console.log(
-      `  ${group === 'production' ? 'Production' : 'Development'} packages: ${findings[group].join(', ')}`,
+  let report;
+  try {
+    report = JSON.parse(result.stdout ?? '');
+  } catch {
+    auditError(`${label} npm audit did not return readable JSON; dependency status is unknown.`);
+  }
+
+  if (!isRecord(report)) auditError(`${label} npm audit returned an invalid report.`);
+  if (report.error) {
+    const code = report.error.code ?? 'unknown';
+    auditError(`${label} npm audit could not retrieve advisory data (code: ${code}).`);
+  }
+  if (!isRecord(report.vulnerabilities) || !isRecord(report.metadata?.vulnerabilities)) {
+    auditError(`${label} npm audit returned an incomplete report; dependency status is unknown.`);
+  }
+
+  const counts = report.metadata.vulnerabilities;
+  for (const severity of severities) {
+    if (severity === 'info' && counts[severity] === undefined) continue;
+    if (!Number.isInteger(counts[severity]) || counts[severity] < 0) {
+      auditError(`${label} npm audit returned invalid ${severity} vulnerability counts.`);
+    }
+  }
+
+  for (const [name, vulnerability] of Object.entries(report.vulnerabilities)) {
+    if (
+      !name ||
+      !isRecord(vulnerability) ||
+      (vulnerability.name !== undefined && vulnerability.name !== name) ||
+      !severities.includes(vulnerability.severity) ||
+      !Array.isArray(vulnerability.via) ||
+      vulnerability.via.length === 0 ||
+      !vulnerability.via.every(
+        (advisory) => (typeof advisory === 'string' && advisory.length > 0) || isRecord(advisory),
+      ) ||
+      !Array.isArray(vulnerability.nodes) ||
+      vulnerability.nodes.length === 0 ||
+      !vulnerability.nodes.every((node) => typeof node === 'string' && node.length > 0)
+    ) {
+      auditError(`${label} npm audit returned invalid advisory data for a dependency.`);
+    }
+  }
+
+  const reportsSevereFindings = Object.values(report.vulnerabilities).some((vulnerability) =>
+    blockingSeverities.includes(vulnerability.severity),
+  );
+  const reportsSevereCounts = blockingSeverities.some((severity) => counts[severity] > 0);
+  if (reportsSevereFindings !== reportsSevereCounts) {
+    auditError(`${label} npm audit returned inconsistent high/critical advisory data.`);
+  }
+
+  return report;
+}
+
+export function classifyReports(fullReport, productionReport) {
+  const full = fullReport.vulnerabilities;
+  const production = productionReport.vulnerabilities;
+  for (const name of Object.keys(production)) {
+    if (!full[name]) {
+      auditError('Production-only audit findings were missing from the full dependency report.');
+    }
+  }
+  const developmentOnly = Object.entries(full).filter(([name]) => !production[name]);
+  const presentInBoth = Object.keys(full).filter((name) => production[name]);
+  const developmentOnlyNodes = Object.entries(full).flatMap(([name, vulnerability]) => {
+    const productionNodes = new Set(production[name]?.nodes ?? []);
+    const nodes = vulnerability.nodes.filter((node) => !productionNodes.has(node));
+    return production[name] && nodes.length > 0
+      ? [{ name, severity: vulnerability.severity, nodes }]
+      : [];
+  });
+  const blockingCount = blockingSeverities.reduce(
+    (total, severity) => total + productionReport.metadata.vulnerabilities[severity],
+    0,
+  );
+
+  return { developmentOnly, developmentOnlyNodes, presentInBoth, blockingCount };
+}
+
+function formatCounts(counts) {
+  return (
+    severities
+      .filter((severity) => (counts[severity] ?? 0) > 0)
+      .map((severity) => `${severity}: ${counts[severity]}`)
+      .join(', ') || 'none'
+  );
+}
+
+function formatPackages(entries) {
+  return entries.map(([name, vulnerability]) => `${name} (${vulnerability.severity})`).join(', ');
+}
+
+export function runAudit({
+  npmCli = process.env.npm_execpath,
+  execute = spawnSync,
+  logger = console,
+} = {}) {
+  if (!npmCli) {
+    logger.error('Run this check through npm: npm run audit:dependencies.');
+    return 2;
+  }
+
+  try {
+    const run = (args, label) => {
+      const result = execute(process.execPath, [npmCli, 'audit', ...args, '--json'], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      return parseAuditResult(result, label);
+    };
+
+    const fullReport = run([], 'Full dependency tree');
+    const productionReport = run(['--omit=dev'], 'Production-only');
+    const { developmentOnly, developmentOnlyNodes, presentInBoth, blockingCount } = classifyReports(
+      fullReport,
+      productionReport,
     );
+
+    logger.log('Dependency audit findings:');
+    logger.log(
+      `  Production policy (--omit=dev): ${formatCounts(productionReport.metadata.vulnerabilities)}`,
+    );
+    logger.log(`  Full dependency tree: ${formatCounts(fullReport.metadata.vulnerabilities)}`);
+    if (presentInBoth.length > 0) {
+      logger.log(
+        `  Also present in the full tree (counted as production findings): ${presentInBoth.join(', ')}`,
+      );
+    }
+    if (developmentOnly.length > 0) {
+      logger.log(`  Development-only dependency entries: ${formatPackages(developmentOnly)}`);
+    } else {
+      logger.log('  Development-only dependency entries: none');
+    }
+    if (developmentOnlyNodes.length > 0) {
+      logger.log(
+        `  Additional development-only installed paths: ${developmentOnlyNodes
+          .map(({ name, severity, nodes }) => `${name} (${severity}): ${nodes.join(', ')}`)
+          .join('; ')}`,
+      );
+    }
+
+    if (blockingCount > 0) {
+      logger.error(
+        'Dependency audit policy failed: high or critical production vulnerabilities block delivery.',
+      );
+      return 1;
+    }
+
+    logger.log('Dependency audit policy passed: no high or critical production vulnerabilities.');
+    return 0;
+  } catch (error) {
+    logger.error(error instanceof Error ? error.message : 'Dependency audit failed closed.');
+    return 2;
   }
 }
 
-const blockingCount = counts.production.critical + counts.production.high;
-if (blockingCount > 0) {
-  console.error(
-    'Dependency audit policy failed: high or critical production vulnerabilities block delivery.',
-  );
-  process.exit(1);
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  process.exitCode = runAudit();
 }
-
-console.log('Dependency audit policy passed: no high or critical production vulnerabilities.');

@@ -15,7 +15,7 @@ No public deployment, release, external package publication, or database/email o
 - Existing source, phase reports, UI animation documentation, ESLint, Prettier, TypeScript, Vitest, and build configuration were reviewed.
 - The working folder initially had no Git repository. Git was initialized in the project root; the local primary branch is `main`.
 - The authorized GitHub repository already had one commit on `main`, containing only its original README heading. The remote history was fetched and scanned. The local README retains the repository name and link, and the remote commit remains a parent of the local merge commit.
-- Current status from the supplied project history is preserved: Phase 2.1.1 database integration verification and Phase 2.2 workspace frontend work remain pending. Browser-based sidebar animation verification remains pending.
+- At the time Enhancement 1.0 was prepared, its CI workflow did not run the isolated MongoDB suite. The Phase 2.1.1 report already recorded six passing isolated replica-set tests with an injected authentication verifier. Phase 2.2 workspace frontend work and actual application-database index/live authenticated CRUD verification remained pending. Browser-based sidebar animation verification also remained pending.
 
 ## C. GitHub integration
 
@@ -118,7 +118,7 @@ No workflow run URL, remote job result, or GitHub Actions artifact is available 
 - Dependabot configuration is committed locally but is not active on GitHub until the approved push completes. Account-level availability has not been verified.
 - Credential rotation is recommended due the historical archive exposure described above and remains a manual task.
 - No full local `npm ci` was run to avoid replacing the existing local dependency installation; CI is configured to run it.
-- Browser-based animation verification and Phase 2.1.1 database integration verification remain pending. Neither was changed or implemented here.
+- At the time Enhancement 1.0 was prepared, the isolated MongoDB tests were not a CI gate. The actual application-database index readiness and live authenticated workspace CRUD remain pending. Browser-based animation verification also remains pending.
 
 ## M. Future development workflow
 
@@ -126,4 +126,4 @@ Create a feature branch from `main`, run lint, typecheck, tests, formatting, dep
 
 ## N. Next phase readiness
 
-The local repository and workflow configuration are prepared for Phase 2.1.1 and later development. The remote repository has not received these changes, so CI and artifact delivery are not yet active there. Resume product work after the user explicitly re-approves the blocked push, the initial GitHub Actions run is reviewed, and the separately pending database integration verification is addressed in its own phase.
+At the time of this report, the remote repository had not received the Enhancement 1.0 changes, and the push was blocked. Enhancement 1.1 records the subsequent push and workflow status. The isolated MongoDB integration results were already recorded in the Phase 2.1.1 report; application-database readiness and live authenticated CRUD still require separate verification.

@@ -56,9 +56,46 @@ jobs:
       - name: Build frontend and backend
         run: npm run build
 
+  integration:
+    name: MongoDB integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+          package-manager-cache: false
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit
+
+      - name: Cache MongoDB 8.0.17 binary
+        if: github.event_name != 'pull_request'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/mongodb-binaries
+          key: ${{ runner.os }}-${{ runner.arch }}-ubuntu-24.04-mongodb-8.0.17
+
+      - name: Run isolated MongoDB integration tests
+        env:
+          MONGOMS_DOWNLOAD_DIR: ${{ runner.temp }}/mongodb-binaries
+        run: npm run test:integration --workspace server
+
   delivery:
     name: Prepare validated build artifacts
-    needs: quality
+    needs:
+      - quality
+      - integration
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20

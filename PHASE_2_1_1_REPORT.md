@@ -123,8 +123,13 @@ Ports 5000 and 5173 were already occupied by Node processes identified as the Ex
 - Role-change and ownership-transfer endpoints do not exist yet. Their future transaction/write-fence contract is documented in the README.
 - The five-identity HTTP integration test injects the authentication verifier; JWT cookie/session behavior remains covered by the existing authentication test suite, not this MongoDB integration test.
 - The application database's workspace index state has not been independently checked with an authenticated request. Workspace traffic fails closed if required indexes are absent. Use the explicit index preparation workflow only against a reviewed target.
-- This repository has no Git metadata, so a Git diff/status summary is unavailable.
+- Live authenticated workspace CRUD against the application database has not been verified. The HTTP integration tests use an injected token-to-user verifier.
+- When this report was written, the working copy had no Git metadata, so a Git diff/status summary was unavailable. The repository was initialized and reconciled during DevOps Enhancement 1.0.
 
 ## K. Readiness for the next phase
 
 The workspace backend now has tested transaction rollback, real database index enforcement/readiness, tenant scoping, and mutation-time role revalidation. The application DB should pass its read-only workspace index readiness check before workspace features are used in the next phase. No workspace frontend, membership management, project/task CRUD, or unrelated feature work was started.
+
+## L. Verification status clarification
+
+This report records six passing tests against an isolated, temporary MongoDB replica set. They use the real workspace router and MongoDB operations with a mocked/injected authentication verifier; they do not establish live JWT authentication or browser sign-in. Workspace stabilization is implemented. The actual application database's index readiness and live authenticated workspace CRUD still require verification. DevOps Enhancement 1.1 adds this isolated integration command as a required CI job; it does not change those application-database limitations.

@@ -10,6 +10,8 @@ WorkSync AI is an AI-powered project management and team collaboration platform 
 
 Phase 1.4 SMTP transporter verification succeeded, and Gmail accepted one authorized standalone test message (SMTP 250, one accepted recipient, zero rejected). Inbox receipt was not checked. The real registration-to-OTP-to-dashboard workflow and returning-user browser flow remain unverified; see [PHASE_1_4_REPORT.md](PHASE_1_4_REPORT.md) for actual results.
 
+Workspace stabilization is implemented. [PHASE_2_1_1_REPORT.md](PHASE_2_1_1_REPORT.md) records six passing isolated MongoDB replica-set integration tests. The HTTP suite injects a mocked authentication verifier. Actual application-database index readiness and live authenticated workspace CRUD remain pending verification.
+
 ### Implemented
 
 - React 19, TypeScript, Vite, Tailwind CSS 4, Shadcn UI-compatible components, and reusable dashboard UI.
@@ -231,7 +233,7 @@ Do not point this command at a production database unless the change has been re
 
 #### MongoDB transaction and tenant integration tests
 
-`npm run test:integration --workspace server` starts a temporary MongoDB 8.0.17 single-node replica set using `mongodb-memory-server-core`. It uses the fixed database name `worksync_ai_phase_2_1_1_test`, checks the loopback host/database before any cleanup, creates indexes only in that temporary database, and never reads `MONGODB_URI` or loads `.env`. It verifies actual transaction rollback, MongoDB index constraints, and HTTP tenant isolation and role behavior for five identities. The first run downloads the MongoDB test binary; later runs reuse its local cache.
+`npm run test:integration --workspace server` starts a temporary MongoDB 8.0.17 single-node replica set using `mongodb-memory-server-core`. It uses the fixed database name `worksync_ai_phase_2_1_1_test`, checks the loopback host/database before any cleanup, creates indexes only in that temporary database, and never reads `MONGODB_URI` or loads `.env`. It verifies actual transaction rollback, MongoDB index constraints, and HTTP tenant isolation and role behavior for five identities. The HTTP suite injects a token verifier; it does not test live JWT authentication or browser sign-in. CI uses the same isolated test command without MongoDB Atlas or SMTP credentials.
 
 #### Source-only archive
 
@@ -364,17 +366,17 @@ npm run format:check
 npm run audit:dependencies
 ```
 
-The automated suite uses Vitest, React Testing Library, and Supertest. `npm test` runs unit/API tests with mocked dependencies; the separate integration command above uses an isolated temporary replica set and never targets the configured application database. Keep integration tests separate from the normal test command so temporary database work is explicit.
+The automated suite uses Vitest, React Testing Library, Supertest, and Node's built-in test runner for audit-policy regression tests. `npm test` runs unit/API tests with mocked dependencies; the separate integration command above uses an isolated temporary replica set and never targets the configured application database. Keep integration tests separate from the normal test command so temporary database work is explicit.
 
 ## GitHub Actions and contribution workflow
 
-The [`ci.yml`](.github/workflows/ci.yml) workflow checks pull requests to `main`, pushes to `main`, and manual runs. It installs the lockfile with `npm ci`, runs ESLint, TypeScript checks, frontend and backend tests, Prettier, the dependency audit, and both production builds. It uses read-only repository permissions and does not need application or SMTP secrets.
+The [`ci.yml`](.github/workflows/ci.yml) workflow checks pull requests to `main`, pushes to `main`, and manual runs. It installs the lockfile with `npm ci`, runs ESLint, TypeScript checks, frontend and backend tests, audit-policy regression tests, the isolated MongoDB integration suite, Prettier, the dependency audit, and both production builds. The MongoDB job uses an Ubuntu 24.04 runner and caches only the pinned MongoDB 8.0.17 test binary on non-PR runs. Jobs use read-only repository permissions and do not receive application, Atlas, or SMTP secrets.
 
-On a successful push to `main`, a dependent delivery job rebuilds that exact commit, excludes test, integration, and utility-script output, scans the package for credentials and private files, and uploads a GitHub Actions artifact for 10 days. The artifact contains the client and server build output plus dependency manifests and commit metadata. It does not contain installed dependencies, runtime secrets, or hosting configuration, so it is preparation for future deployment rather than a ready-to-run deployment package. No deployment or release publishing is configured.
+On a successful push to `main`, a dependent delivery job waits for both **Quality gates** and **MongoDB integration tests**, rebuilds that exact commit, excludes test, integration, and utility-script output, scans the package for credentials and private files, and uploads a GitHub Actions artifact for 10 days. The artifact contains the client and server build output plus dependency manifests and commit metadata. It does not contain installed dependencies, runtime secrets, or hosting configuration, so it is preparation for future deployment rather than a ready-to-run deployment package. No deployment or release publishing is configured.
 
-Create feature branches from `main`, run the local checks above, push the branch, and open a pull request targeting `main`. The workflow's required check is named **Quality gates**. Merge only after the checks pass and the change is reviewed. See [DEVOPS_SETUP.md](DEVOPS_SETUP.md) for Windows PowerShell commands, branch protection guidance, and troubleshooting.
+Create feature branches from `main`, run the local checks above, push the branch, and open a pull request targeting `main`. Require **Quality gates** and **MongoDB integration tests** before delivery or merge. See [DEVOPS_SETUP.md](DEVOPS_SETUP.md) for Windows PowerShell commands, branch protection guidance, and troubleshooting.
 
-`npm run audit:dependencies` reports production and development findings separately. High and critical production vulnerabilities block delivery; lower severity and development-only findings are reported for review. Dependabot is configured for weekly npm and GitHub Actions updates, grouped for minor and patch releases; major updates are excluded. Repository availability and security features must be confirmed in GitHub before describing Dependabot or branch rules as active.
+`npm run audit:dependencies` evaluates separate full-tree and `--omit=dev` reports. High and critical findings in the production-only report block delivery. The full report retains all production and development findings; entries also present in the production report are counted as production findings, package entries unique to the full report are listed as development-only, and extra installed paths from shared entries are reported separately when available. Invalid or unavailable advisory reports fail closed. Dependabot is configured for weekly npm and GitHub Actions updates, grouped for minor and patch releases; major updates are excluded. Repository availability and security features must be confirmed in GitHub before describing Dependabot or branch rules as active.
 
 ## Platform notes and limitations
 
@@ -388,7 +390,7 @@ The workspace scripts and Vite aliases use Node APIs and URL-based paths intende
 4. **Phase 1.3 - Authentication stabilization:** bcrypt byte limits, OTP concurrency, refresh replay handling, guarded route refetching, and secret hygiene (implemented).
 5. **Phase 1.4 - OTP delivery and onboarding:** direct registration verification, delivery-result handling, and resend recovery (implemented; real OTP browser E2E remains unverified).
 6. **Phase 2.1 - Workspace backend:** workspace persistence, transactional owner membership, tenant-scoped listing, and workspace role authorization (implemented; see [PHASE_2_1_REPORT.md](PHASE_2_1_REPORT.md)).
-7. **Phase 2.1.1 - Workspace stabilization:** implementation notes and isolated test scaffolding are recorded in [PHASE_2_1_1_REPORT.md](PHASE_2_1_1_REPORT.md); database integration verification remains pending.
+7. **Phase 2.1.1 - Workspace stabilization:** implemented; [PHASE_2_1_1_REPORT.md](PHASE_2_1_1_REPORT.md) records six passing isolated MongoDB integration tests with an injected authentication verifier. Actual application-database index readiness and live authenticated workspace CRUD verification remain pending.
 8. **Phase 2.2 - Workspace frontend:** workspace selection and creation flows, then membership lifecycle features (planned).
 9. **Phase 3 - Projects and tasks:** planning, lifecycle, assignments, comments, and activity history.
 10. **Phase 4 - Collaboration:** real-time chat, notifications, shared calendar, and documents.

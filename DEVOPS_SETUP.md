@@ -11,6 +11,7 @@ This guide describes the private source repository workflow and GitHub Actions c
 - `.github/dependabot.yml` requests weekly dependency and action updates.
 - `scripts/audit-dependencies.mjs` applies the dependency audit policy.
 - `scripts/prepare-delivery-artifact.mjs` packages and scans build output.
+- `scripts/create-source-archive.ps1` creates a local source-only archive and validates its entries; generated archives stay ignored and are not uploaded.
 
 ## 2. Git and GitHub setup
 
@@ -66,12 +67,13 @@ Before opening a pull request, run:
 npm run lint
 npm run typecheck
 npm test
+npm run test:integration --workspace server
 npm run format:check
 npm run audit:dependencies
 npm run build
 ```
 
-`npm test` runs the existing frontend and backend Vitest suites. These tests use mocks and test configuration; they must not connect to the application MongoDB database or send real email. The separate backend integration command is not part of CI and remains a future database-verification step.
+`npm test` runs the frontend and backend Vitest suites plus audit-policy regression tests. The application unit/API tests use mocks and must not connect to the configured application database or send real email. `npm run test:integration --workspace server` separately starts MongoDB 8.0.17 as a one-node temporary replica set and uses only `worksync_ai_phase_2_1_1_test` on loopback. The integration suite checks its host and database before cleanup, does not load `.env` or read `MONGODB_URI`, and injects a token-to-user authentication verifier. CI passes no MongoDB Atlas or SMTP credentials, so it cannot connect to the actual application database or send OTP email. The recorded six passing tests cover actual MongoDB transactions, indexes, and workspace authorization through the Express router; they do not verify live JWT authentication, the actual application database indexes, or authenticated application CRUD.
 
 ## 5. Commit conventions and feature branches
 
@@ -114,13 +116,13 @@ Merge only after the **Quality gates** job succeeds and the change has been revi
 
 ## 7. CI pipeline architecture
 
-The workflow is `.github/workflows/ci.yml`. It runs on pushes to `main`, pull requests targeting `main`, and manual dispatch. The `Quality gates` job uses an Ubuntu 24.04 GitHub-hosted runner and Node.js 24. It installs the lockfile using `npm ci --no-audit`, then runs ESLint, TypeScript, all existing tests, formatting, dependency audit, and both builds. Any required command failure fails the job.
+The workflow is `.github/workflows/ci.yml`. It runs on pushes to `main`, pull requests targeting `main`, and manual dispatch. The `Quality gates` job uses an Ubuntu 24.04 GitHub-hosted runner and Node.js 24. It installs the lockfile using `npm ci --no-audit`, then runs ESLint, TypeScript, unit/API and audit-policy tests, formatting, dependency audit, and both builds. The separate **MongoDB integration tests** job runs `npm run test:integration --workspace server` on Ubuntu 24.04 with a 25-minute job timeout. MongoDB 8.0 supports the Ubuntu 24.04 binary family used by `mongodb-memory-server-core`; CI pins the test binary at 8.0.17. The job caches only that MongoDB binary (not test database files), using a full SHA-pinned cache action on non-PR events. On pull requests it downloads the test binary into the runner's temporary directory without restoring or saving a cache. Neither job receives application, Atlas, or SMTP secrets. Any required command failure fails its job.
 
 Concurrency cancels superseded runs for the same pull request or branch. Jobs have explicit timeouts and read-only `contents` permission. Actions are pinned to verified full commit SHAs, with release tags in comments. Checkout credentials are not persisted. No secrets are passed to pull request code.
 
 ## 8. Continuous Delivery and build artifacts
 
-The `Prepare validated build artifacts` job requires the `Quality gates` job to succeed. It runs only after a push to `main`, checks out the same commit SHA, installs locked dependencies, rebuilds both workspaces, and runs the local artifact scanner. It uploads a GitHub Actions artifact named with the full commit SHA and keeps it for 10 days.
+The `Prepare validated build artifacts` job requires both **Quality gates** and **MongoDB integration tests** to succeed. It runs only after a push to `main`, checks out the same commit SHA, installs locked dependencies, rebuilds both workspaces, and runs the local artifact scanner. It uploads a GitHub Actions artifact named with the full commit SHA and keeps it for 10 days.
 
 The artifact contains `client/dist`, compiled server files except tests, integration tests, and utility scripts, the root and workspace package manifests, the lockfile, and commit metadata. It excludes runtime environment files, installed dependencies, test output, and local user data. Review the artifact contents before any future deployment. It is not a complete deployment package: runtime configuration, installed production dependencies, hosting selection, and deployment steps remain unresolved.
 
@@ -128,7 +130,7 @@ This is Continuous Delivery: it prepares a validated artifact for later use. Con
 
 ## 9. Dependency audit
 
-Run `npm run audit:dependencies` from the root. The script requests current npm advisory data, reports production and development findings separately, and fails if a high or critical vulnerability affects a production dependency. Lower severity findings and development-only findings are reported for review. It also fails closed if the registry audit cannot return a complete report. Do not use `npm audit fix --force` to bypass review.
+Run `npm run audit:dependencies` from the root. The script requests both `npm audit --json` and `npm audit --omit=dev --json`. The production-only report supplies the high/critical delivery policy. The full report preserves all production and development findings; entries present in the production report are treated as production findings, including packages that also occur in the development tree. Package entries found only in the full report and additional full-report install paths omitted from the production report are summarized as development-related. A vulnerability shared with production is therefore never downgraded to development-only. Invalid output, incomplete advisory data, or registry errors fail closed. Do not use `npm audit fix --force` to bypass review.
 
 Dependabot is configured weekly for the npm workspaces and GitHub Actions, groups minor and patch updates, limits open update pull requests, and excludes automatic major-version updates. Repository availability and account-level security settings must be verified before describing its updates or alerts as operational.
 
@@ -151,7 +153,7 @@ The project history notes that earlier archives included a real server environme
 
 ## 12. Branch protection recommendations
 
-After the first successful bootstrap run, consider configuring `main` in GitHub repository settings to require pull requests and the **Quality gates** status check, block force pushes, and prevent branch deletion. Resolve review conversations when reviews are enabled. Do not require an independent approval for a solo developer. These repository administration settings are recommendations and are not changed by the workflow.
+After the first successful bootstrap run, consider configuring `main` in GitHub repository settings to require pull requests and both the **Quality gates** and **MongoDB integration tests** status checks, block force pushes, and prevent branch deletion. Resolve review conversations when reviews are enabled. Do not require an independent approval for a solo developer. These repository administration settings are recommendations and are not changed by the workflow.
 
 ## 13. Future deployment preparation
 
