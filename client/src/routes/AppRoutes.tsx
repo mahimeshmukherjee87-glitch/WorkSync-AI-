@@ -1,0 +1,47 @@
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { navigationItems, moduleDescriptions } from '@/components/layout/navigation';
+import { DashboardPage } from '@/pages/DashboardPage';
+import { ModulePage } from '@/pages/ModulePage';
+import { NotFoundPage } from '@/pages/NotFoundPage';
+import { AuthLayout } from '@/components/auth/AuthLayout';
+import { LoginPage } from '@/pages/auth/LoginPage';
+import { RegisterPage } from '@/pages/auth/RegisterPage';
+import { VerifyEmailPage } from '@/pages/auth/VerifyEmailPage';
+import { ProtectedRoute, PublicOnlyRoute } from '@/routes/AuthRouteGuards';
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route element={<PublicOnlyRoute />}>
+        <Route element={<AuthLayout />}>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+        </Route>
+      </Route>
+      <Route element={<ProtectedRoute />}>
+        <Route element={<DashboardLayout />}>
+          <Route path="/dashboard" element={<DashboardPage />} />
+          {navigationItems
+            .filter((item) => item.to !== '/dashboard')
+            .map((item) => (
+              <Route
+                key={item.to}
+                path={item.to}
+                element={
+                  <ModulePage
+                    title={item.label}
+                    description={moduleDescriptions[item.to] ?? 'A shared space for your team.'}
+                    icon={item.icon}
+                  />
+                }
+              />
+            ))}
+        </Route>
+      </Route>
+      <Route path="*" element={<NotFoundPage />} />
+    </Routes>
+  );
+}
