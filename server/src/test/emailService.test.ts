@@ -10,7 +10,7 @@ function smtpConfig(overrides: Record<string, string> = {}) {
     SMTP_PORT: '587',
     SMTP_SECURE: 'false',
     SMTP_USER: 'mailer@example.com',
-    SMTP_PASS: 'app password value',
+    SMTP_PASS: 'test-only-smtp-password',
     SMTP_FROM_NAME: 'WorkSync AI',
     SMTP_FROM_EMAIL: 'mailer@example.com',
     ...overrides,

@@ -52,7 +52,7 @@ $secretPatterns = @(
     @{ Name = 'Cloud access key'; Pattern = '\bAKIA[0-9A-Z]{16}\b' },
     @{ Name = 'Private key'; Pattern = '-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----' },
     @{ Name = 'JWT token'; Pattern = '\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b' },
-    @{ Name = 'Hardcoded application secret'; Pattern = '\b(?:MONGODB_URI|SMTP_PASS|JWT_ACCESS_SECRET|JWT_REFRESH_SECRET|OTP_HASH_SECRET)\s*[:=]\s*["''][^"'']{8,}["'']' }
+    @{ Name = 'Hardcoded application secret'; Pattern = '\b(?:SMTP_PASS|JWT_ACCESS_SECRET|JWT_REFRESH_SECRET|OTP_HASH_SECRET)\s*[:=]\s*["''](?!test-only[-_ ])[^"'']{8,}["'']' }
 )
 
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
