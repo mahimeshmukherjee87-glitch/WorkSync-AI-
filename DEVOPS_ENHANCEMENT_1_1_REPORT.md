@@ -12,6 +12,8 @@ Enhancement 1.1 corrected dependency classification by comparing full and produc
 
 The authorized repository remained private, and the only remote used was `origin` at `https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-.git`. Existing commits were preserved. No force push, release, deployment, or external hosting resource was used.
 
+**Historical status:** This report records the Enhancement 1.1 push and workflow at that time. Phase 2.1.2 now adds real-authentication integration coverage and the read-only Atlas index diagnostic; its current branch, actual verification outcomes, and remaining limitations are recorded in [PHASE_2_1_2_REPORT.md](PHASE_2_1_2_REPORT.md).
+
 ## Changes
 
 - `scripts/audit-dependencies.mjs` now runs `npm audit --json` and `npm audit --omit=dev --json`. The production-only report enforces the high/critical policy. The full report retains full-tree severity counts, development-only package entries, and additional install paths absent from the production report. A package present in both reports remains a production finding. Invalid, incomplete, inconsistent, or unavailable reports fail closed.

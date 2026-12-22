@@ -1,0 +1,173 @@
+# WorkSync AI Phase 2.1.2 Final Report
+
+**Date:** 2026-12-22 · **Branch:** `fix/phase-2.1.2-backend-readiness`
+**Status:** Implementation and local verification are complete; repository closure is still pending external checks and merge approval.
+
+## 1. Executive summary
+
+Phase 2.1.2 adds exact workspace index contract checking, a read-only Atlas index diagnostic, and isolated MongoDB replica-set tests that use the real Express login/session flow and workspace API. The existing authentication and workspace functionality was preserved. No Phase 2.2 features were started.
+
+The local automated suites pass using the supported Vitest runner workaround for this Windows sandbox. Atlas connections are refused in this environment, so live index readiness and Atlas-backed CRUD remain unverified. A private feature-branch pull request and its CI checks are not yet recorded in this report. Phase 2.1.2 is not marked fully complete until the pull request checks pass, the report is updated with their results, and the user approves and completes the merge.
+
+## 2. Completed verification
+
+- Confirmed the current branch is `fix/phase-2.1.2-backend-readiness`; local `main` and the feature branch both pointed to `f8930fb` at preflight. The configured `origin` URL exactly matches the authorized repository.
+- `origin` fetched successfully using a one-command Git safe-directory override. Fetch also reported an unrelated forced update to a Dependabot tracking ref; no local feature or main branch conflict was found.
+- Authenticated GitHub metadata confirmed the repository is private and the canonical URL matches the authorized remote. No repository settings were changed.
+- `npm ci` completed with 541 packages installed and no install-time vulnerabilities, using a temporary npm cache after the machine cache returned `EPERM`.
+- Lint, TypeScript checks, formatting, dependency audit, isolated unit/API suites, and the disposable MongoDB integration suite were run. Results are in section 9.
+- Browser verification used the production preview build with a disposable in-memory MongoDB replica set and a verified test identity. The actual UI login route issued a real session; no email was sent and no Atlas account was created.
+
+## 3. Existing bugs and fixes
+
+- Workspace index comparison now treats compound key order and direction as significant, compares partial-filter objects semantically, and checks uniqueness and relevant options. Regression tests cover missing, incompatible, reordered, and wrongly named definitions.
+- Added a read-only index diagnostic that disables automatic collection and index creation before inspecting the workspace collections.
+- Retained the earlier integration tests and added real cookie/JWT/session authenticated workspace HTTP coverage on a disposable replica set.
+- Removed an outdated duplicate integration-test paragraph from `DEVOPS_SETUP.md`; it contradicted the newer authenticated integration coverage.
+- No additional application regression was found by the completed lint, typecheck, unit/API, integration, and production-build checks.
+
+## 4. Files created or modified
+
+Created:
+
+- `PHASE_2_1_2_FINAL_REPORT.md`
+- `PHASE_2_1_2_REPORT.md`
+- `server/src/integration/setup.ts`
+- `server/src/scripts/verifyWorkspaceIndexes.ts`
+- `server/src/test/workspaceIndexReadiness.test.ts`
+
+Modified:
+
+- `README.md`
+- `DEVOPS_SETUP.md`
+- `DEVOPS_ENHANCEMENT_1_0_REPORT.md`
+- `DEVOPS_ENHANCEMENT_1_1_REPORT.md`
+- `PHASE_2_1_1_REPORT.md`
+- `scripts/create-source-archive.ps1`
+- `server/package.json`
+- `server/src/integration/workspace.integration.test.ts`
+- `server/src/services/workspaceIndexReadiness.ts`
+- `server/vitest.integration.config.ts`
+
+The existing `server/.env` was present, ignored, not read, and not modified. Local screenshots and build output are under ignored `artifacts/` and workspace `dist/` paths.
+
+## 5. MongoDB connectivity and index status
+
+- The configured application server started locally from its compiled output. `GET /api/health` returned HTTP 503 with `database: "connecting"` while the initial Atlas connection attempts were in progress. After bounded retries, the server logged only the generic error name and remained available with unhealthy database status. No URI or credential appeared in the response or captured logs.
+- `npm run verify:workspace-indexes --workspace server` was blocked before script startup by Node `uv_os_get_passwd returned ENOMEM` in the local `tsx` runtime.
+- The compiled read-only alternative, run with the existing `server/.env`, returned `Error, ECONNREFUSED`. It confirmed that no records or indexes were changed. Atlas index metadata was not inspected, so no present/missing/incompatible index conclusion can be made.
+- The disposable one-node MongoDB 8.0.17 replica-set integration suite passed all 9 tests. It explicitly removes `MONGODB_URI` and SMTP settings, verifies the loopback host and dedicated database before cleanup, and cleans only that test database.
+
+Run the read-only Atlas check locally when Atlas access is available:
+
+```powershell
+cd 'C:\Users\mahim\Desktop\MY Project\server'
+node .\dist\scripts\verifyWorkspaceIndexes.js
+```
+
+Alternatively, use `npm run verify:workspace-indexes --workspace server` where the local `tsx` runtime works. The diagnostic does not create or repair indexes. Review any sanitized missing or incompatible definitions and request authorization before making Atlas changes.
+
+## 6. Authentication verification
+
+- Frontend and backend tests cover registration, first-time OTP challenges, resend cooldown and limits, challenge expiry, failed-attempt caps, verified-user login without OTP, JWT/session creation, refresh rotation and replay, session restoration, protected routes, logout, and user identity handling.
+- The integration suite exercised the real `/api/auth/login` route, HttpOnly access cookie, JWT/session verifier, revoked and expired sessions, and authenticated workspace requests.
+- The browser run used one pre-verified `@test.invalid` identity in the disposable in-memory database to verify the real login form and dashboard identity. No account was created in Atlas, no real email was sent, and SMTP was not configured in the test harness.
+
+## 7. Workspace API verification
+
+The passing tests cover `POST /api/workspaces`, `GET /api/workspaces`, `GET /api/workspaces/:workspaceId`, `PATCH /api/workspaces/:workspaceId`, and `DELETE /api/workspaces/:workspaceId`, including:
+
+- Atomic workspace creation and automatic OWNER membership.
+- Member-scoped listing and bounded pagination; detail lookup and tenant isolation.
+- OWNER and ADMIN update access; OWNER-only soft deletion.
+- OWNER, ADMIN, MANAGER, and MEMBER permissions.
+- Strict input validation, mass-assignment rejection, invalid IDs, duplicate/index constraints, and consistent not-found responses.
+- Transaction rollback, missing-index fail-closed behavior, and a concurrent role revocation racing a protected mutation.
+- Unauthenticated, unauthorized, deleted-workspace, unverified-user, revoked-session, and expired-session rejection.
+
+The suite does not claim full protection for future membership removal, role changes, or ownership transfer APIs that are outside this phase.
+
+## 8. Frontend and sidebar verification
+
+Chrome headless verification used the built frontend preview and the disposable local API. It covered the login and registration pages, the OTP page’s no-active-challenge state, authenticated dashboard, expanded and collapsed sidebar, tooltip, dark theme, mobile drawer, and API/database health.
+
+Screenshots are local and ignored under `artifacts/phase-2.1.2/`:
+
+- `login-desktop.png`
+- `registration-desktop.png`
+- `otp-verification-desktop.png`
+- `dashboard-expanded.png`
+- `dashboard-collapsed.png`
+- `sidebar-tooltip.png`
+- `dashboard-dark-mode.png`
+- `mobile-navigation.png`
+- `api-database-health.png`
+- `api-database-health-atlas-unavailable.png`
+
+The dashboard check reported no JavaScript exceptions or console errors after authenticated reload. Desktop and 390px mobile measurements showed no horizontal overflow. Reduced-motion emulation was recognized. `api-database-health.png` shows the disposable test database; `api-database-health-atlas-unavailable.png` shows the configured Atlas-backed endpoint returning 503 while connecting.
+
+The requested `npm run dev` command could not run in this sandbox: the server `tsx` runtime returned `uv_os_get_passwd ... ENOMEM`, while Vite/esbuild was denied access to the workspace’s parent directory. The production preview build was used for browser checks; this limitation is recorded rather than reported as a passing development-server run.
+
+## 9. Test results
+
+| Check                                             | Result                                                                                                                                    |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm ci`                                          | Passed with the temporary npm cache after the default cache returned `EPERM`.                                                             |
+| `npm run lint`                                    | Passed.                                                                                                                                   |
+| `npm run typecheck`                               | Passed.                                                                                                                                   |
+| `npm test`                                        | Blocked by the Windows sandbox denying Vite/esbuild access to `../../..` while loading workspace configs.                                 |
+| Client Vitest with `--configLoader runner`        | Passed: 68 tests in 5 files.                                                                                                              |
+| Server Vitest with `--configLoader runner`        | Passed: 98 tests in 11 files.                                                                                                             |
+| `node --test scripts/audit-dependencies.test.mjs` | Passed: 8 tests.                                                                                                                          |
+| `npm run test:integration --workspace server`     | Blocked by the same workspace config access restriction.                                                                                  |
+| Integration suite with `--configLoader runner`    | Passed: 9 disposable replica-set tests.                                                                                                   |
+| `npm run format:check`                            | Passed.                                                                                                                                   |
+| `npm run audit:dependencies`                      | Passed after registry access was approved: no production or full-tree findings.                                                           |
+| `npm run build`                                   | Blocked by the Vite/esbuild parent-directory restriction.                                                                                 |
+| Server build                                      | Passed with `npm run build --workspace server`.                                                                                           |
+| Client build                                      | Passed with `npm run build --workspace client -- --configLoader runner`; Rollup emitted two non-blocking Zod comment-annotation warnings. |
+| Source archive utility                            | PowerShell parsing and review passed; the required archive is to be generated and inspected after the implementation commit.              |
+
+The exact root test, integration, and build commands are not reported as passing. Their successful supported alternatives are listed separately.
+
+## 10. Security findings
+
+- A targeted scan of tracked working-tree files, staged additions, and 10 reachable commits found no MongoDB credential URI, recognized provider token, JWT-shaped token, private key, real environment file, archive, or database dump. No secret values were printed.
+- `server/.env` remains ignored and untouched. The test integration setup removes database and SMTP values and uses fresh random test signing secrets.
+- CI defines no Atlas, application, JWT, OTP, or SMTP credentials. The workflow uses read-only contents permission and pinned full-SHA action references.
+- Earlier project notes record that local project ZIP files once contained a real server environment file. Manual rotation is still required for the Atlas database user password (`MONGODB_URI`), Gmail SMTP App Password (`SMTP_PASS`), `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, and `OTP_HASH_SECRET`. Rotation has not been performed. JWT rotation invalidates sessions; OTP secret rotation invalidates outstanding challenges.
+
+## 11. Git branch and commit details
+
+- Feature branch: `fix/phase-2.1.2-backend-readiness`.
+- Preflight commit: `f8930fb` (`docs(devops): record enhancement 1.1 verification`).
+- The requested Phase 2.1.2 commit, feature-branch push, and final SHA will be recorded here after review and push.
+- No changes were made directly to `main`; no history was rewritten and no force push was used.
+
+## 12. Pull Request URL
+
+Not created yet. The PR should target `main` from `fix/phase-2.1.2-backend-readiness` with title **Finalize Phase 2.1.2 — Backend Readiness, Security and CI/CD**. This section will be updated when GitHub confirms the PR.
+
+## 13. GitHub Actions results
+
+The existing `.github/workflows/ci.yml` runs on pushes to `main`, pull requests targeting `main`, and manual dispatch. It has eight pinned action references, `npm ci`, lint, typecheck, frontend/backend tests, an isolated MongoDB integration job, formatting, dependency audit, production builds, and a main-push delivery artifact job gated on both quality and integration success. CI does not require application database or SMTP credentials.
+
+PR workflow URL and remote Quality gates/MongoDB integration results are pending because the feature branch has not yet been pushed and the PR has not yet been created. Delivery artifacts are produced only after successful verification on `main`, not from feature-branch PRs.
+
+## 14. Merge approval status
+
+No PR has been merged and no merge approval has been requested. The main branch protection API returned HTTP 403 with the configured Git credential, so required pull request and status-check settings could not be verified. No repository settings were changed. An administrator or suitably authorized account must verify whether `main` requires pull requests and successful **Quality gates** and **MongoDB integration tests** checks.
+
+## 15. Known limitations and remaining manual actions
+
+- Atlas refused connections with sanitized `ECONNREFUSED`; run the index diagnostic locally and review actual metadata. Do not change Atlas indexes without explicit authorization.
+- Live Atlas CRUD and live health recovery remain unverified. The disposable integration suite is not a substitute for Atlas checks.
+- Manual credential rotation remains outstanding for the previously exposed credential categories listed in section 10.
+- Main branch protection is unverified because the API returned 403.
+- Push the feature branch, create/update the PR, wait for required CI checks, record their URLs/results, and resolve any CI failure on the same branch.
+- The exact root npm test/integration/build commands and `npm run dev` were blocked by this Windows sandbox; equivalent test/build alternatives passed where listed.
+- The source archive must remain local and be checked for prohibited content after it is created from committed `HEAD`.
+
+## 16. Readiness for Phase 2.2
+
+The Phase 2.1.2 implementation and isolated verification provide a sound backend starting point for later work. Phase 2.1.2 closure is still pending Atlas verification, feature-branch PR checks, source-archive inspection, final GitHub status recording, and the user-approved merge. Do not begin Phase 2.2 until those closure steps are complete. The future branch `feature/phase-2.2-workspace-frontend` has not been created.

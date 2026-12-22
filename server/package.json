@@ -11,6 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
+    "verify:workspace-indexes": "tsx src/scripts/verifyWorkspaceIndexes.ts",
     "workspace:indexes:prepare": "tsx src/scripts/prepareWorkspaceIndexes.ts",
     "smtp:verify": "tsx src/scripts/verifySmtp.ts",
     "smtp:test-email": "tsx src/scripts/testSmtpEmail.ts"
