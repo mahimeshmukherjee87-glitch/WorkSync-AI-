@@ -14,6 +14,7 @@ The local automated suites pass using the supported Vitest runner workaround for
 - Confirmed the current branch is `fix/phase-2.1.2-backend-readiness`; local `main` and the feature branch both pointed to `f8930fb` at preflight. The configured `origin` URL exactly matches the authorized repository.
 - `origin` fetched successfully using a one-command Git safe-directory override. Fetch also reported an unrelated forced update to a Dependabot tracking ref; no local feature or main branch conflict was found.
 - Authenticated GitHub metadata confirmed the repository is private and the canonical URL matches the authorized remote. No repository settings were changed.
+- The committed-source archive was generated after the implementation commits and inspected locally: 170 files, with no prohibited environment files, credentials, dependency/build output, screenshots, recordings, database dumps, or nested archives. The ZIP remains under ignored `artifacts/` and has not been uploaded.
 - `npm ci` completed with 541 packages installed and no install-time vulnerabilities, using a temporary npm cache after the machine cache returned `EPERM`.
 - Lint, TypeScript checks, formatting, dependency audit, isolated unit/API suites, and the disposable MongoDB integration suite were run. Results are in section 9.
 - Browser verification used the production preview build with a disposable in-memory MongoDB replica set and a verified test identity. The actual UI login route issued a real session; no email was sent and no Atlas account was created.
@@ -45,6 +46,7 @@ Modified:
 - `PHASE_2_1_1_REPORT.md`
 - `scripts/create-source-archive.ps1`
 - `server/package.json`
+- `server/src/test/emailService.test.ts`
 - `server/src/integration/workspace.integration.test.ts`
 - `server/src/services/workspaceIndexReadiness.ts`
 - `server/vitest.integration.config.ts`
@@ -126,7 +128,7 @@ The requested `npm run dev` command could not run in this sandbox: the server `t
 | `npm run build`                                   | Blocked by the Vite/esbuild parent-directory restriction.                                                                                 |
 | Server build                                      | Passed with `npm run build --workspace server`.                                                                                           |
 | Client build                                      | Passed with `npm run build --workspace client -- --configLoader runner`; Rollup emitted two non-blocking Zod comment-annotation warnings. |
-| Source archive utility                            | PowerShell parsing and review passed; the required archive is to be generated and inspected after the implementation commit.              |
+| Source archive utility                            | Passed: generated from committed `HEAD`, 170 files; local ZIP inspection found no prohibited entries.                                     |
 
 The exact root test, integration, and build commands are not reported as passing. Their successful supported alternatives are listed separately.
 
@@ -141,7 +143,9 @@ The exact root test, integration, and build commands are not reported as passing
 
 - Feature branch: `fix/phase-2.1.2-backend-readiness`.
 - Preflight commit: `f8930fb` (`docs(devops): record enhancement 1.1 verification`).
-- The requested Phase 2.1.2 commit, feature-branch push, and final SHA will be recorded here after review and push.
+- Phase 2.1.2 verification commit: `cc8f1f9` (`fix: finalize phase 2.1.2 backend readiness and verification`).
+- Follow-up archive scanner and synthetic test fixture commit: `647d701` (`fix(devops): allow synthetic test fixtures in source archive`).
+- The feature branch push is pending; the pushed tip SHA will be recorded after GitHub confirms it.
 - No changes were made directly to `main`; no history was rewritten and no force push was used.
 
 ## 12. Pull Request URL
@@ -166,7 +170,7 @@ No PR has been merged and no merge approval has been requested. The main branch 
 - Main branch protection is unverified because the API returned 403.
 - Push the feature branch, create/update the PR, wait for required CI checks, record their URLs/results, and resolve any CI failure on the same branch.
 - The exact root npm test/integration/build commands and `npm run dev` were blocked by this Windows sandbox; equivalent test/build alternatives passed where listed.
-- The source archive must remain local and be checked for prohibited content after it is created from committed `HEAD`.
+- The verified source archive remains local under ignored `artifacts/`; it is not part of the feature branch or PR.
 
 ## 16. Readiness for Phase 2.2
 
