@@ -1,13 +1,13 @@
 # WorkSync AI Phase 2.1.2 Final Report
 
-**Date:** 2026-12-22 · **Branch:** `fix/phase-2.1.2-backend-readiness`
-**Status:** Implementation and local verification are complete; repository closure is still pending external checks and merge approval.
+**Date:** 2026-12-27 · **Branch:** `fix/phase-2.1.2-backend-readiness`
+**Status:** DNS remediation and local verification are complete. The fix is being delivered through PR #4; latest CI checks and explicit merge approval remain pending.
 
 ## 1. Executive summary
 
 Phase 2.1.2 adds exact workspace index contract checking, a read-only Atlas index diagnostic, and isolated MongoDB replica-set tests that use the real Express login/session flow and workspace API. The existing authentication and workspace functionality was preserved. No Phase 2.2 features were started.
 
-The local automated suites pass using the supported Vitest runner workaround for this Windows sandbox. Atlas connections are refused in this environment, so live index readiness and Atlas-backed CRUD remain unverified. Pull request #4 is open on the feature branch. Quality gates and MongoDB integration tests passed on commit `c71141a`; the PR checks page shows the status for subsequent report-only updates. Phase 2.1.2 is not marked fully complete until the latest pull request checks pass, live Atlas readiness is externally verified, and the user approves and completes the merge.
+The verifier's `ECONNREFUSED` root cause was inconsistent DNS setup: the main server used `8.8.8.8` and `8.8.4.4`, while the read-only index verifier did not. Both now call one shared DNS configuration utility. After manually applying the same resolver configuration, the confirmed Atlas check against database `test` found all 8 required indexes present and 0 missing or incompatible. Local automated suites pass using the supported Vitest/Vite runner workaround for this Windows sandbox. PR #4 remains open; latest checks after this fix and explicit merge approval are pending.
 
 ## 2. Completed verification
 
@@ -16,6 +16,8 @@ The local automated suites pass using the supported Vitest runner workaround for
 - Authenticated GitHub metadata confirmed the repository is private and the canonical URL matches the authorized remote. No repository settings were changed.
 - Pushed only `fix/phase-2.1.2-backend-readiness` and opened PR #4 against `main`. Workflow run `51084476741` passed both required checks on commit `c71141a`; the PR checks page tracks later report-only updates.
 - The committed-source archive was generated after the implementation commits and inspected locally: 170 files, with no prohibited environment files, credentials, dependency/build output, screenshots, recordings, database dumps, or nested archives. The ZIP remains under ignored `artifacts/` and has not been uploaded.
+- Confirmed the Atlas DNS inconsistency: `server.ts` configured Google resolvers but `verifyWorkspaceIndexes.ts` did not. Centralized `8.8.8.8` and `8.8.4.4` in `server/src/config/dns.ts` and applied it in both entry points.
+- Manual read-only Atlas verification after applying that resolver configuration succeeded for database `test`: 8 required indexes, 8 present, 0 missing or incompatible. No index or database write was performed.
 - `npm ci` completed with 541 packages installed and no install-time vulnerabilities, using a temporary npm cache after the machine cache returned `EPERM`.
 - Lint, TypeScript checks, formatting, dependency audit, isolated unit/API suites, and the disposable MongoDB integration suite were run. Results are in section 9.
 - Browser verification used the production preview build with a disposable in-memory MongoDB replica set and a verified test identity. The actual UI login route issued a real session; no email was sent and no Atlas account was created.
@@ -24,6 +26,7 @@ The local automated suites pass using the supported Vitest runner workaround for
 
 - Workspace index comparison now treats compound key order and direction as significant, compares partial-filter objects semantically, and checks uniqueness and relevant options. Regression tests cover missing, incompatible, reordered, and wrongly named definitions.
 - Added a read-only index diagnostic that disables automatic collection and index creation before inspecting the workspace collections.
+- Centralized the existing Atlas DNS resolver configuration and added a regression test for the resolver list used by both the main server and index verifier.
 - Retained the earlier integration tests and added real cookie/JWT/session authenticated workspace HTTP coverage on a disposable replica set.
 - Removed an outdated duplicate integration-test paragraph from `DEVOPS_SETUP.md`; it contradicted the newer authenticated integration coverage.
 - No additional application regression was found by the completed lint, typecheck, unit/API, integration, and production-build checks.
@@ -35,7 +38,9 @@ Created:
 - `PHASE_2_1_2_FINAL_REPORT.md`
 - `PHASE_2_1_2_REPORT.md`
 - `server/src/integration/setup.ts`
+- `server/src/config/dns.ts`
 - `server/src/scripts/verifyWorkspaceIndexes.ts`
+- `server/src/test/dnsConfiguration.test.ts`
 - `server/src/test/workspaceIndexReadiness.test.ts`
 
 Modified:
@@ -56,12 +61,12 @@ The existing `server/.env` was present, ignored, not read, and not modified. Loc
 
 ## 5. MongoDB connectivity and index status
 
-- The configured application server started locally from its compiled output. `GET /api/health` returned HTTP 503 with `database: "connecting"` while the initial Atlas connection attempts were in progress. After bounded retries, the server logged only the generic error name and remained available with unhealthy database status. No URI or credential appeared in the response or captured logs.
-- `npm run verify:workspace-indexes --workspace server` was blocked before script startup by Node `uv_os_get_passwd returned ENOMEM` in the local `tsx` runtime.
-- The compiled read-only alternative, run with the existing `server/.env`, returned `Error, ECONNREFUSED`. It confirmed that no records or indexes were changed. Atlas index metadata was not inspected, so no present/missing/incompatible index conclusion can be made.
+- Root cause: the main server called `node:dns/promises` `setServers(['8.8.8.8', '8.8.4.4'])`; the standalone verifier did not apply this resolver configuration before connecting to Atlas. The verifier consequently failed with `ECONNREFUSED` while Atlas connectivity through the main server was healthy.
+- The shared `configureAtlasDnsResolvers()` utility now applies the existing resolvers in both entry points. The verifier still sets Mongoose `autoCreate` and `autoIndex` to `false` and only inspects index metadata; it does not create, modify, or delete indexes.
+- Confirmed manual result after applying the same resolver configuration: MongoDB Atlas database `test`; 8 required indexes; 8 present; 0 missing or incompatible. Workspace index readiness verified successfully. No database modification was made.
 - The disposable one-node MongoDB 8.0.17 replica-set integration suite passed all 9 tests. It explicitly removes `MONGODB_URI` and SMTP settings, verifies the loopback host and dedicated database before cleanup, and cleans only that test database.
 
-Run the read-only Atlas check locally when Atlas access is available:
+The permanent fix now configures the same resolvers before the verifier connects. The read-only Atlas check remains:
 
 ```powershell
 cd 'C:\Users\mahim\Desktop\MY Project\server'
@@ -120,7 +125,7 @@ The requested `npm run dev` command could not run in this sandbox: the server `t
 | `npm run typecheck`                               | Passed.                                                                                                                                   |
 | `npm test`                                        | Blocked by the Windows sandbox denying Vite/esbuild access to `../../..` while loading workspace configs.                                 |
 | Client Vitest with `--configLoader runner`        | Passed: 68 tests in 5 files.                                                                                                              |
-| Server Vitest with `--configLoader runner`        | Passed: 98 tests in 11 files.                                                                                                             |
+| Server Vitest with `--configLoader runner`        | Passed before DNS remediation: 98 tests in 11 files. Latest DNS-remediation run: 99 tests in 12 files.                                    |
 | `node --test scripts/audit-dependencies.test.mjs` | Passed: 8 tests.                                                                                                                          |
 | `npm run test:integration --workspace server`     | Blocked by the same workspace config access restriction.                                                                                  |
 | Integration suite with `--configLoader runner`    | Passed: 9 disposable replica-set tests.                                                                                                   |
@@ -133,6 +138,21 @@ The requested `npm run dev` command could not run in this sandbox: the server `t
 
 The exact root test, integration, and build commands are not reported as passing. Their successful supported alternatives are listed separately.
 
+### DNS remediation verification (2026-12-27)
+
+| Check                                          | Result                                                                                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `npm.cmd run lint`                             | Passed for client and server.                                                                                       |
+| `npm.cmd run typecheck`                        | Passed for client and server.                                                                                       |
+| Root `npm.cmd test`                            | Blocked because Vite/esbuild cannot read the workspace parent directory in this Windows sandbox.                    |
+| Client tests with `--configLoader runner`      | Passed: 68 tests in 5 files.                                                                                        |
+| Server tests with `--configLoader runner`      | Passed: 99 tests in 12 files, including the DNS regression test.                                                    |
+| Integration tests with `--configLoader runner` | Passed: 9 disposable replica-set tests.                                                                             |
+| Root `npm.cmd run build`                       | Client build hit the same workspace parent-directory access restriction; the root command exited unsuccessfully.    |
+| Client build with `--configLoader runner`      | Passed; Rollup reported two non-blocking Zod comment-annotation warnings.                                           |
+| `npm.cmd run build --workspace server`         | Passed.                                                                                                             |
+| Read-only Atlas index verification             | Manually confirmed after using the shared resolver values: 8 of 8 required indexes present, 0 missing/incompatible. |
+
 ## 10. Security findings
 
 - A targeted scan of tracked working-tree files, staged additions, and 10 reachable commits found no MongoDB credential URI, recognized provider token, JWT-shaped token, private key, real environment file, archive, or database dump. No secret values were printed.
@@ -143,6 +163,7 @@ The exact root test, integration, and build commands are not reported as passing
 ## 11. Git branch and commit details
 
 - Feature branch: `fix/phase-2.1.2-backend-readiness`.
+- DNS remediation and regression coverage commit: `f7e30ba` (`fix(server): share Atlas DNS resolver configuration`). It is on this existing feature branch; no change was made to `main`.
 - Preflight commit: `f8930fb` (`docs(devops): record enhancement 1.1 verification`).
 - Phase 2.1.2 verification commit: `cc8f1f9` (`fix: finalize phase 2.1.2 backend readiness and verification`).
 - Follow-up archive scanner and synthetic test fixture commit: `647d701` (`fix(devops): allow synthetic test fixtures in source archive`).
@@ -167,14 +188,13 @@ PR #4 has not been merged. The required checks passed on commit `c71141a`; the P
 
 ## 15. Known limitations and remaining manual actions
 
-- Atlas refused connections with sanitized `ECONNREFUSED`; run the index diagnostic locally and review actual metadata. Do not change Atlas indexes without explicit authorization.
-- Live Atlas CRUD and live health recovery remain unverified. The disposable integration suite is not a substitute for Atlas checks.
+- The manual Atlas index readiness check succeeded with 8/8 required indexes present. Live Atlas-backed CRUD and health recovery remain unverified; the disposable integration suite is not a substitute for those checks.
 - Manual credential rotation remains outstanding for the previously exposed credential categories listed in section 10.
 - Main branch protection is unverified because the API returned 403.
-- Confirm the latest report-only PR head’s required checks on the PR checks page; resolve any CI failure on the same branch.
+- Confirm the latest PR head's required checks after the DNS remediation push; resolve any CI failure on the same branch.
 - The exact root npm test/integration/build commands and `npm run dev` were blocked by this Windows sandbox; equivalent test/build alternatives passed where listed.
 - The verified source archive remains local under ignored `artifacts/`; it is not part of the feature branch or PR.
 
 ## 16. Readiness for Phase 2.2
 
-The Phase 2.1.2 implementation and isolated verification provide a sound backend starting point for later work. Phase 2.1.2 closure is still pending the latest feature-branch PR checks, Atlas verification, and the user-approved merge. Do not begin Phase 2.2 until those closure steps are complete. The future branch `feature/phase-2.2-workspace-frontend` has not been created.
+The Phase 2.1.2 implementation, isolated verification, and confirmed read-only Atlas index readiness provide a backend starting point for later work. Phase 2.1.2 closure is still pending the latest feature-branch PR checks and the user's explicit merge approval. Do not begin Phase 2.2 until those closure steps are complete. The future branch `feature/phase-2.2-workspace-frontend` has not been created.
