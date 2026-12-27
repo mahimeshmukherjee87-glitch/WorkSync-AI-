@@ -1,7 +1,7 @@
 # WorkSync AI Phase 2.1.2 Final Report
 
 **Date:** 2026-12-27 · **Branch:** `fix/phase-2.1.2-backend-readiness`
-**Status:** DNS remediation and local verification are complete. CI passed on preflight source head `24baa29`; the acceptance test/report follow-up requires a fresh CI run. Explicit merge approval remains pending.
+**Status:** DNS remediation and local verification are complete. CI passed on acceptance head `09857ca`; explicit approval for live Atlas writes and merge approval remain pending.
 
 ## 1. Executive summary
 
@@ -216,7 +216,8 @@ The Phase 2.1.2 implementation, isolated verification, and confirmed read-only A
 | Builds                           | Client and server builds passed using the documented Vite runner workaround.                                                                                                                                                                            |
 | Tracked-file security scan       | 138 tracked files scanned. No real `.env` file, credential/token pattern, private key, screenshot/media, dependency directory, or archive was found in tracked files. `.env.example` files are templates.                                               |
 | GitHub Actions for `24baa29`     | Verified workflow run [52118697567](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52118697567): **Quality gates** and **MongoDB integration tests** passed; the PR-only artifact job was skipped.                             |
-| GitHub Actions for `66b192d`     | Run [52126562816](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52126562816) passed MongoDB integration tests but failed **Quality gates** at **Check formatting**. Formatting now passes locally; the rerun is pending.      |
+| GitHub Actions for `66b192d`     | Run [52126562816](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52126562816) passed MongoDB integration tests but failed **Quality gates** at **Check formatting**. Formatting was fixed.                                     |
+| GitHub Actions for `09857ca`     | Run [52127017254](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52127017254) passed **Quality gates** and **MongoDB integration tests**; the PR-only artifact job was skipped.                                                |
 | Merge readiness                  | User confirmed no conflicts, private visibility, and no branch protection/rulesets. PR #4 remains open and unmerged pending live-test decision and explicit merge approval.                                                                             |
 
 The exact workspace-wide `npm.cmd test` and `npm.cmd run build` commands remain blocked by the Windows Vite/esbuild parent-directory restriction. Successful supported workspace runs are listed above; the blocked commands are not counted as passes.
