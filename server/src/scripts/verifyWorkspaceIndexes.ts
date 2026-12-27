@@ -1,6 +1,9 @@
 import 'dotenv/config';
 import mongoose from 'mongoose';
+import { configureAtlasDnsResolvers } from '../config/dns.js';
 import { getServerConfig } from '../config/env.js';
+
+configureAtlasDnsResolvers();
 
 function isAtlasHost(hostname: string): boolean {
   return hostname.toLowerCase().endsWith('.mongodb.net');

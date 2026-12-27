@@ -1,13 +1,12 @@
-import { setServers } from 'node:dns/promises';
 import 'dotenv/config';
 import { createServer, type Server } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createApp } from './app.js';
 import { cancelDatabaseRetries, connectDatabase, disconnectDatabase } from './config/database.js';
+import { configureAtlasDnsResolvers } from './config/dns.js';
 import { getServerConfig } from './config/env.js';
 
-// Retain the existing resolver override used by the previously working Atlas DNS configuration.
-setServers(['8.8.8.8', '8.8.4.4']);
+configureAtlasDnsResolvers();
 
 export async function startServer(): Promise<Server> {
   const config = getServerConfig();
