@@ -1,13 +1,13 @@
 # WorkSync AI Phase 2.1.2 Final Report
 
 **Date:** 2026-12-27 · **Branch:** `fix/phase-2.1.2-backend-readiness`
-**Status:** DNS remediation and local verification are complete. Required checks passed on `7895456`. The user approved live testing, but it is blocked because no verified local test-account session was available. Merge approval remains pending.
+**Status:** DNS remediation and local verification are complete. Required checks passed on `7895456`. The user confirmed the verified account is logged in through the frontend, but the session is inaccessible to this terminal. Live browser-console verification and merge approval remain pending.
 
 ## 1. Executive summary
 
 Phase 2.1.2 adds exact workspace index contract checking, a read-only Atlas index diagnostic, and isolated MongoDB replica-set tests that use the real Express login/session flow and workspace API. The existing authentication and workspace functionality was preserved. No Phase 2.2 features were started.
 
-The verifier's `ECONNREFUSED` root cause was inconsistent DNS setup: the main server used `8.8.8.8` and `8.8.4.4`, while the read-only index verifier did not. Both now call one shared DNS configuration utility. After manually applying the same resolver configuration, the confirmed Atlas check against database `test` found all 8 required indexes present and 0 missing or incompatible. Local automated suites pass using the supported Vitest/Vite runner workaround for this Windows sandbox. Latest observed PR checks passed. Live workspace writes were explicitly approved but stopped because an authorized verified test-account session was not available locally.
+The verifier's `ECONNREFUSED` root cause was inconsistent DNS setup: the main server used `8.8.8.8` and `8.8.4.4`, while the read-only index verifier did not. Both now call one shared DNS configuration utility. After manually applying the same resolver configuration, the confirmed Atlas check against database `test` found all 8 required indexes present and 0 missing or incompatible. Local automated suites pass using the supported Vitest/Vite runner workaround for this Windows sandbox. Latest observed PR checks passed. Live writes were approved, but the authenticated browser session was not accessible from this terminal, so no write was attempted. A same-origin browser-console script is supplied for execution from the authenticated dashboard.
 
 ## 2. Completed verification
 
@@ -197,7 +197,7 @@ PR #4 has not been merged. The required checks passed on commit `c71141a`; the P
 
 ## 16. Readiness for Phase 2.2
 
-The Phase 2.1.2 implementation, isolated verification, and confirmed read-only Atlas index readiness provide a backend starting point for later work. Required PR checks passed. Phase 2.1.2 closure remains pending access to a verified test-account session for the approved live CRUD test and the user's separate explicit merge approval. Do not begin Phase 2.2 until those closure steps are complete. The future branch `feature/phase-2.2-workspace-frontend` has not been created.
+The Phase 2.1.2 implementation, isolated verification, and confirmed read-only Atlas index readiness provide a backend starting point for later work. Required PR checks passed. Phase 2.1.2 closure remains pending the user-run authenticated browser-console CRUD test and the user's separate explicit merge approval. Do not begin Phase 2.2 until those closure steps are complete. The future branch `feature/phase-2.2-workspace-frontend` has not been created.
 
 ## 17. Final acceptance verification (2026-12-27)
 
@@ -206,12 +206,12 @@ The Phase 2.1.2 implementation, isolated verification, and confirmed read-only A
 | Current branch and PR head       | PR #4 was verified at `24baa29` before this acceptance test/report follow-up; changes remain on `fix/phase-2.1.2-backend-readiness`.                                                                                                                    |
 | Frontend                         | `http://127.0.0.1:5173/` returned HTTP 200. Client production build passed with the documented Vite runner workaround; two non-blocking Zod annotation warnings remain.                                                                                 |
 | Backend and database health      | Existing local API on port 5000 returned HTTP 200 from `GET /api/health` with `database: connected`. A second server could not bind because port 5000 was already occupied.                                                                             |
-| Atlas database target/session    | Configured URI targets Atlas database `test`; unauthenticated `GET /api/auth/me` returned HTTP 401. No authenticated local test-account session was available to the request.                                                                           |
+| Atlas database target/session    | Configured URI targets Atlas database `test`; health was connected. The verified browser session was not available to the terminal, where `GET /api/auth/me` returned HTTP 401 without browser cookies.                                                 |
 | Atlas database/indexes           | Confirmed read-only check: database `test`, 8 required indexes, 8 present, 0 missing or incompatible. A repeat from this shell timed out before it could print results; no database or index writes occurred.                                           |
 | Unauthenticated workspace access | Actual local Express API returned HTTP 401 for unauthenticated `GET /api/workspaces`.                                                                                                                                                                   |
 | Authenticated workspace CRUD     | The disposable replica-set integration suite passed 9 tests through the real Express API and verified login/session flow. It covers all five workspace endpoints, OWNER membership, permissions, and soft deletion. This is not a live Atlas CRUD test. |
 | Soft-delete behavior             | The integration test confirms deleted workspace status and audit fields (`deletedAt`, `deletedBy`) remain, existing membership rows remain, and the workspace is excluded from the active list. The final acceptance assertion was added to the suite.  |
-| Live authenticated Atlas CRUD    | User approved the write test, but no authorized verified test-account session was available locally. Per instruction, testing stopped before writes; no workspace record was created or modified.                                                       |
+| Live authenticated Atlas CRUD    | User approved and confirmed the verified browser session. The session is inaccessible to the terminal, so no write was attempted. A safe same-origin browser-console script is supplied; live results are pending user execution.                       |
 | Lint and typecheck               | Passed for client and server.                                                                                                                                                                                                                           |
 | Tests                            | Client: 68 passed; server: 99 passed; disposable replica-set integration: 9 passed.                                                                                                                                                                     |
 | Builds                           | Client and server builds passed using the documented Vite runner workaround.                                                                                                                                                                            |
@@ -222,7 +222,7 @@ The Phase 2.1.2 implementation, isolated verification, and confirmed read-only A
 | GitHub Actions for `7a17bda`     | Run [52127450152](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52127450152) passed **Quality gates** and **MongoDB integration tests**; the PR-only artifact job was skipped.                                                |
 | GitHub Actions for `85db2a5`     | Run [52127991639](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52127991639) passed **Quality gates** and **MongoDB integration tests**; the PR-only artifact job was skipped.                                                |
 | GitHub Actions for `7895456`     | Run [52128368441](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52128368441) passed **Quality gates** and **MongoDB integration tests**; the PR-only artifact job was skipped.                                                |
-| Merge readiness                  | User confirmed no conflicts, private visibility, and no branch protection/rulesets. PR #4 remains open and unmerged; the live test is blocked on a local verified session, and explicit merge approval is still required.                               |
+| Merge readiness                  | User confirmed no conflicts, private visibility, and no branch protection/rulesets. PR #4 remains open and unmerged pending the browser-console test result and explicit merge approval.                                                                |
 
 The exact workspace-wide `npm.cmd test` and `npm.cmd run build` commands remain blocked by the Windows Vite/esbuild parent-directory restriction. Successful supported workspace runs are listed above; the blocked commands are not counted as passes.
 
