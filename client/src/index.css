@@ -364,6 +364,26 @@ input {
   animation: route-content-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.workspace-card-enter {
+  animation: workspace-card-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.workspace-dialog-overlay[data-state='open'] {
+  animation: workspace-overlay-in 160ms ease-out both;
+}
+
+.workspace-dialog-overlay[data-state='closed'] {
+  animation: workspace-overlay-out 120ms ease-in both;
+}
+
+.workspace-dialog-content[data-state='open'] {
+  animation: workspace-dialog-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.workspace-dialog-content[data-state='closed'] {
+  animation: workspace-dialog-out 120ms ease-in both;
+}
+
 @keyframes route-content-in {
   from {
     opacity: 0.72;
@@ -372,6 +392,57 @@ input {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes workspace-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes workspace-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes workspace-overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes workspace-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes workspace-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.985);
   }
 }
 

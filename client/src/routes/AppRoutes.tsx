@@ -4,6 +4,8 @@ import { navigationItems, moduleDescriptions } from '@/components/layout/navigat
 import { DashboardPage } from '@/pages/DashboardPage';
 import { ModulePage } from '@/pages/ModulePage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
+import { WorkspacesPage } from '@/pages/WorkspacesPage';
+import { WorkspaceDetailPage } from '@/pages/WorkspaceDetailPage';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { RegisterPage } from '@/pages/auth/RegisterPage';
@@ -24,8 +26,10 @@ export function AppRoutes() {
       <Route element={<ProtectedRoute />}>
         <Route element={<DashboardLayout />}>
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/workspaces" element={<WorkspacesPage />} />
+          <Route path="/workspaces/:workspaceId" element={<WorkspaceDetailPage />} />
           {navigationItems
-            .filter((item) => item.to !== '/dashboard')
+            .filter((item) => item.to !== '/dashboard' && item.to !== '/workspaces')
             .map((item) => (
               <Route
                 key={item.to}

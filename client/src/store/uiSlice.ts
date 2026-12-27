@@ -6,6 +6,7 @@ export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'worksync-sidebar-collapsed';
 interface UiState {
   theme: Theme;
   sidebarCollapsed: boolean;
+  activeWorkspace: { userId: string; workspaceId: string } | null;
 }
 
 function readStoredTheme(): Theme {
@@ -34,6 +35,7 @@ function createInitialState(): UiState {
   return {
     theme: readStoredTheme(),
     sidebarCollapsed: readStoredSidebarCollapsed(),
+    activeWorkspace: null,
   };
 }
 
@@ -47,8 +49,15 @@ const uiSlice = createSlice({
     toggleSidebar(state) {
       state.sidebarCollapsed = !state.sidebarCollapsed;
     },
+    setActiveWorkspace(state, action: PayloadAction<{ userId: string; workspaceId: string }>) {
+      state.activeWorkspace = action.payload;
+    },
+    clearActiveWorkspace(state) {
+      state.activeWorkspace = null;
+    },
   },
 });
 
-export const { setTheme, toggleSidebar } = uiSlice.actions;
+export const { setTheme, toggleSidebar, setActiveWorkspace, clearActiveWorkspace } =
+  uiSlice.actions;
 export default uiSlice.reducer;

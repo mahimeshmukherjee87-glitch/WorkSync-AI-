@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchCurrentUser, logoutAccount, type PublicUser } from '@/services/authApi';
+import { useAppDispatch } from '@/hooks/redux';
+import { clearActiveWorkspace } from '@/store/uiSlice';
 
 export const authQueryKey = ['auth', 'current-user'] as const;
 
@@ -30,11 +32,13 @@ export function useAuth() {
 
 export function useLogout() {
   const queryClient = useQueryClient();
+  const dispatch = useAppDispatch();
   return useMutation({
     mutationFn: logoutAccount,
     onSettled: () => {
       clearUserScopedQueries(queryClient);
       queryClient.setQueryData(authQueryKey, null);
+      dispatch(clearActiveWorkspace());
     },
   });
 }
