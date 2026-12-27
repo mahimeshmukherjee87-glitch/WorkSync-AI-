@@ -1,7 +1,7 @@
 # WorkSync AI Phase 2.1.2 Final Report
 
 **Date:** 2026-12-27 · **Branch:** `fix/phase-2.1.2-backend-readiness`
-**Status:** DNS remediation and local verification are complete. The latest observed required checks passed on `7a17bda`. Live Atlas writes and merge remain pending explicit approval.
+**Status:** DNS remediation and local verification are complete. Required checks passed on `7a17bda` and report commit `85db2a5`. Live Atlas writes and merge remain pending explicit approval.
 
 ## 1. Executive summary
 
@@ -219,6 +219,7 @@ The Phase 2.1.2 implementation, isolated verification, and confirmed read-only A
 | GitHub Actions for `66b192d`     | Run [52126562816](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52126562816) passed MongoDB integration tests but failed **Quality gates** at **Check formatting**. Formatting was fixed.                                     |
 | GitHub Actions for `09857ca`     | Run [52127017254](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52127017254) passed **Quality gates** and **MongoDB integration tests**; the PR-only artifact job was skipped.                                                |
 | GitHub Actions for `7a17bda`     | Run [52127450152](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52127450152) passed **Quality gates** and **MongoDB integration tests**; the PR-only artifact job was skipped.                                                |
+| GitHub Actions for `85db2a5`     | Run [52127991639](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52127991639) passed **Quality gates** and **MongoDB integration tests**; the PR-only artifact job was skipped.                                                |
 | Merge readiness                  | User confirmed no conflicts, private visibility, and no branch protection/rulesets. PR #4 remains open and unmerged pending live-test decision and explicit merge approval.                                                                             |
 
 The exact workspace-wide `npm.cmd test` and `npm.cmd run build` commands remain blocked by the Windows Vite/esbuild parent-directory restriction. Successful supported workspace runs are listed above; the blocked commands are not counted as passes.
