@@ -688,6 +688,10 @@ describe('workspace replica-set integration', () => {
     expect(storedDeleted?.deletedBy?.toString()).toBe(identities.A.id);
     expect(storedDeleted?.deletedAt).toBeInstanceOf(Date);
     expect(await WorkspaceMember.countDocuments({ workspaceId: alphaId })).toBe(4);
+    const activeWorkspaceIds = (await agents.A.get('/api/workspaces')).body.workspaces.map(
+      (workspace: { id: string }) => workspace.id,
+    );
+    expect(activeWorkspaceIds).not.toContain(String(alphaId));
     expect((await agents.A.get(`/api/workspaces/${alphaId}`)).status).toBe(404);
     expect(
       (

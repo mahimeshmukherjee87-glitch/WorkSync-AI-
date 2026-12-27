@@ -1,7 +1,7 @@
 # WorkSync AI Phase 2.1.2 Final Report
 
 **Date:** 2026-12-27 · **Branch:** `fix/phase-2.1.2-backend-readiness`
-**Status:** DNS remediation and local verification are complete. The fix is being delivered through PR #4; latest CI checks and explicit merge approval remain pending.
+**Status:** DNS remediation and local verification are complete. CI passed on preflight source head `24baa29`; the acceptance test/report follow-up requires a fresh CI run. Explicit merge approval remains pending.
 
 ## 1. Executive summary
 
@@ -198,3 +198,34 @@ PR #4 has not been merged. The required checks passed on commit `c71141a`; the P
 ## 16. Readiness for Phase 2.2
 
 The Phase 2.1.2 implementation, isolated verification, and confirmed read-only Atlas index readiness provide a backend starting point for later work. Phase 2.1.2 closure is still pending the latest feature-branch PR checks and the user's explicit merge approval. Do not begin Phase 2.2 until those closure steps are complete. The future branch `feature/phase-2.2-workspace-frontend` has not been created.
+
+## 17. Final acceptance verification (2026-12-27)
+
+| Check                            | Result                                                                                                                                                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Current branch and PR head       | PR #4 was verified at `24baa29` before this acceptance test/report follow-up; changes remain on `fix/phase-2.1.2-backend-readiness`.                                                                                                                  |
+| Frontend                         | `http://127.0.0.1:5173/` returned HTTP 200. Client production build passed with the documented Vite runner workaround; two non-blocking Zod annotation warnings remain.                                                                                 |
+| Backend and database health      | Existing local API on port 5000 returned HTTP 200 from `GET /api/health` with `database: connected`. A second server could not bind because port 5000 was already occupied.                                                                             |
+| Atlas database/indexes           | Confirmed read-only check: database `test`, 8 required indexes, 8 present, 0 missing or incompatible. A repeat from this shell timed out before it could print results; no database or index writes occurred.                                           |
+| Unauthenticated workspace access | Actual local Express API returned HTTP 401 for unauthenticated `GET /api/workspaces`.                                                                                                                                                                   |
+| Authenticated workspace CRUD     | The disposable replica-set integration suite passed 9 tests through the real Express API and verified login/session flow. It covers all five workspace endpoints, OWNER membership, permissions, and soft deletion. This is not a live Atlas CRUD test. |
+| Soft-delete behavior             | The integration test confirms deleted workspace status and audit fields (`deletedAt`, `deletedBy`) remain, existing membership rows remain, and the workspace is excluded from the active list. The final acceptance assertion was added to the suite.  |
+| Live authenticated Atlas CRUD    | Pending the user's explicit approval for write-based testing and access to an existing verified test-account session. No live workspace was created or modified.                                                                                        |
+| Lint and typecheck               | Passed for client and server.                                                                                                                                                                                                                           |
+| Tests                            | Client: 68 passed; server: 99 passed; disposable replica-set integration: 9 passed.                                                                                                                                                                     |
+| Builds                           | Client and server builds passed using the documented Vite runner workaround.                                                                                                                                                                            |
+| Tracked-file security scan       | 138 tracked files scanned. No real `.env` file, credential/token pattern, private key, screenshot/media, dependency directory, or archive was found in tracked files. `.env.example` files are templates.                                               |
+| GitHub Actions for `24baa29`     | Verified workflow run [52118697567](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52118697567): **Quality gates** and **MongoDB integration tests** passed; the PR-only artifact job was skipped.                             |
+| Merge readiness                  | User confirmed no conflicts, private visibility, and no branch protection/rulesets. PR #4 remains open and unmerged pending live-test decision and explicit merge approval.                                                                             |
+
+The exact workspace-wide `npm.cmd test` and `npm.cmd run build` commands remain blocked by the Windows Vite/esbuild parent-directory restriction. Successful supported workspace runs are listed above; the blocked commands are not counted as passes.
+
+## 18. Manual credential rotation checklist
+
+- [ ] Rotate the Atlas database user's password in Atlas and update the deployment secret containing `MONGODB_URI`; verify connectivity without placing the URI in logs or reports.
+- [ ] Rotate the Gmail SMTP App Password and update the deployment secret store; verify mail delivery with an authorized test recipient.
+- [ ] Rotate `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET`; plan for existing sessions to become invalid and require users to sign in again.
+- [ ] Rotate `OTP_HASH_SECRET`; outstanding email-verification challenges will become invalid.
+- [ ] Confirm the updated secrets are present in the deployment environment, then revoke the previous credentials.
+
+No credentials were changed during this acceptance review.
