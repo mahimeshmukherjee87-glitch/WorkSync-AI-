@@ -1,13 +1,13 @@
 # WorkSync AI Phase 2.1.2 Final Report
 
 **Date:** 2026-12-27 · **Branch:** `fix/phase-2.1.2-backend-readiness`
-**Status:** DNS remediation and local verification are complete. CI passed on acceptance head `09857ca`; explicit approval for live Atlas writes and merge approval remain pending.
+**Status:** DNS remediation and local verification are complete. The latest observed required checks passed on `7a17bda`. Live Atlas writes and merge remain pending explicit approval.
 
 ## 1. Executive summary
 
 Phase 2.1.2 adds exact workspace index contract checking, a read-only Atlas index diagnostic, and isolated MongoDB replica-set tests that use the real Express login/session flow and workspace API. The existing authentication and workspace functionality was preserved. No Phase 2.2 features were started.
 
-The verifier's `ECONNREFUSED` root cause was inconsistent DNS setup: the main server used `8.8.8.8` and `8.8.4.4`, while the read-only index verifier did not. Both now call one shared DNS configuration utility. After manually applying the same resolver configuration, the confirmed Atlas check against database `test` found all 8 required indexes present and 0 missing or incompatible. Local automated suites pass using the supported Vitest/Vite runner workaround for this Windows sandbox. PR #4 remains open; latest checks after this fix and explicit merge approval are pending.
+The verifier's `ECONNREFUSED` root cause was inconsistent DNS setup: the main server used `8.8.8.8` and `8.8.4.4`, while the read-only index verifier did not. Both now call one shared DNS configuration utility. After manually applying the same resolver configuration, the confirmed Atlas check against database `test` found all 8 required indexes present and 0 missing or incompatible. Local automated suites pass using the supported Vitest/Vite runner workaround for this Windows sandbox. The latest observed PR checks passed; live write testing and merge remain subject to explicit user approval.
 
 ## 2. Completed verification
 
@@ -218,6 +218,7 @@ The Phase 2.1.2 implementation, isolated verification, and confirmed read-only A
 | GitHub Actions for `24baa29`     | Verified workflow run [52118697567](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52118697567): **Quality gates** and **MongoDB integration tests** passed; the PR-only artifact job was skipped.                             |
 | GitHub Actions for `66b192d`     | Run [52126562816](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52126562816) passed MongoDB integration tests but failed **Quality gates** at **Check formatting**. Formatting was fixed.                                     |
 | GitHub Actions for `09857ca`     | Run [52127017254](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52127017254) passed **Quality gates** and **MongoDB integration tests**; the PR-only artifact job was skipped.                                                |
+| GitHub Actions for `7a17bda`     | Run [52127450152](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/actions/runs/52127450152) passed **Quality gates** and **MongoDB integration tests**; the PR-only artifact job was skipped.                                                |
 | Merge readiness                  | User confirmed no conflicts, private visibility, and no branch protection/rulesets. PR #4 remains open and unmerged pending live-test decision and explicit merge approval.                                                                             |
 
 The exact workspace-wide `npm.cmd test` and `npm.cmd run build` commands remain blocked by the Windows Vite/esbuild parent-directory restriction. Successful supported workspace runs are listed above; the blocked commands are not counted as passes.
