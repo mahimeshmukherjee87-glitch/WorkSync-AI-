@@ -9,6 +9,8 @@ Stabilized the existing workspace backend without changing the dashboard, authen
 
 Added an isolated MongoDB replica-set suite. It demonstrated actual transaction rollback, index constraints, runtime readiness behavior, tenant isolation, role enforcement, and a concurrent membership-role change. It never reads `server/.env`, `MONGODB_URI`, or writes to the configured application database.
 
+**Historical status:** The six tests and injected-verifier scope in this report describe Phase 2.1.1 and are not rewritten by later work. Phase 2.1.2 adds real login-cookie/session and authenticated workspace CRUD coverage on the isolated replica set. Current Atlas index diagnostic and remaining live-verification status are in [PHASE_2_1_2_REPORT.md](PHASE_2_1_2_REPORT.md).
+
 ## B. Findings addressed
 
 - Earlier verification used mocked database behavior, so it did not demonstrate transaction rollback or actual MongoDB unique/partial index enforcement.

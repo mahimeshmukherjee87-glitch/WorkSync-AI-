@@ -45,9 +45,24 @@ Only `.env.example` templates belong in Git. They must contain placeholders, not
 ## 3. Branching strategy
 
 - `main` is the stable branch.
-- Create a descriptive feature or fix branch from `main` for each change.
+- Never implement ordinary fixes, features, tests, or documentation directly on `main`.
+- Begin each task from the latest fast-forwarded `main`, then create a dedicated branch for that task.
+- Preserve pre-existing working-tree changes. If they prevent a safe branch switch, stop and resolve ownership before proceeding; do not discard or automatically stash them.
+- Push the development branch and open a pull request to `main`. Wait for both required CI jobs, review the complete diff, and obtain the project owner's merge approval before merging.
 - This repository does not require a separate `develop` branch.
 - Do not pre-create branches for future product phases.
+
+Use this sequence, replacing the example branch name for each task:
+
+```powershell
+git status --short --branch
+git remote -v
+git fetch origin
+git switch main
+git pull --ff-only origin main
+git switch -c fix/short-description
+git branch --show-current
+```
 
 Examples include `feature/workspace-frontend`, `fix/session-refresh`, and `chore/ci-cd-pipeline`.
 
@@ -73,7 +88,11 @@ npm run audit:dependencies
 npm run build
 ```
 
-`npm test` runs the frontend and backend Vitest suites plus audit-policy regression tests. The application unit/API tests use mocks and must not connect to the configured application database or send real email. `npm run test:integration --workspace server` separately starts MongoDB 8.0.17 as a one-node temporary replica set and uses only `worksync_ai_phase_2_1_1_test` on loopback. The integration suite checks its host and database before cleanup, does not load `.env` or read `MONGODB_URI`, and injects a token-to-user authentication verifier. CI passes no MongoDB Atlas or SMTP credentials, so it cannot connect to the actual application database or send OTP email. The recorded six passing tests cover actual MongoDB transactions, indexes, and workspace authorization through the Express router; they do not verify live JWT authentication, the actual application database indexes, or authenticated application CRUD.
+`npm test` runs the frontend and backend Vitest suites plus audit-policy regression tests. The application unit/API tests use mocks and must not connect to the configured application database or send real email. `npm run test:integration --workspace server` separately starts MongoDB 8.0.17 as a one-node temporary replica set and uses only `worksync_ai_phase_2_1_1_test` on loopback. It verifies the loopback host/database before cleanup, removes `MONGODB_URI` and SMTP settings in its test setup, and uses generated test-only signing secrets. The six passing tests recorded in the Phase 2.1.1 report used an injected verifier. The current suite retains them and adds actual login-cookie/session verification and authenticated workspace CRUD via the real Express app. CI passes no Atlas or SMTP credentials.
+
+Current Phase 2.1.2 command results, including the local Windows sandbox workarounds and Atlas connection status, are recorded in [PHASE_2_1_2_FINAL_REPORT.md](PHASE_2_1_2_FINAL_REPORT.md).
+
+`npm run verify:workspace-indexes --workspace server` is a separate, read-only inspection of the configured Atlas database. It disables Mongoose automatic index and collection creation, lists only workspace index metadata, reports present/missing/incompatible definitions, and closes its connection. It never runs as an integration test and never creates or repairs indexes or records. If an index is missing, review the exact index contract and prepare a separate non-destructive database change; request explicit authorization before modifying Atlas.
 
 ## 5. Commit conventions and feature branches
 
@@ -103,14 +122,14 @@ git add <reviewed-file-paths>
 git diff --cached --check
 git diff --cached
 git commit -m "feat(area): describe the change"
-git push -u origin feature/short-description
+git push -u origin fix/short-description
 ```
 
 Review the staged file list and diff. Do not use a blanket add before checking ignored environment files, archives, database dumps, screenshots, recordings, browser state, and generated output.
 
 ## 6. Pull request workflow
 
-Open a pull request from the feature branch to `main`. The template asks for a summary, changes, test results, security considerations, and a checklist. GitHub Actions runs on pull requests targeting `main`; the trigger is `pull_request`, not `pull_request_target`. The workflow does not use application secrets.
+Open a pull request from the feature branch to `main`. The template asks for a summary, changes, test results, security considerations, and a checklist. GitHub Actions runs on pull requests targeting `main`; the trigger is `pull_request`, not `pull_request_target`. The workflow does not use application secrets. Do not merge while either **Quality gates** or **MongoDB integration tests** is pending or failing. Stop for explicit owner approval before merging; do not self-approve or enable auto-merge without authorization. Continuous Delivery artifacts are produced only by a successful `main` push after merge.
 
 Merge only after the **Quality gates** job succeeds and the change has been reviewed. Continue using a single-developer-friendly review process; do not require an impossible second reviewer for a solo project.
 
@@ -140,7 +159,14 @@ The CI and delivery workflows do not require application secrets. Automated test
 
 Future runtime configuration may include `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `OTP_HASH_SECRET`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM_NAME`, and `SMTP_FROM_EMAIL`. Add real values only to the explicitly selected hosting environment's secret manager after a deployment target is authorized. Keep backend credentials out of `VITE_` variables because Vite embeds those values in client assets.
 
-The project history notes that earlier archives included a real server environment file. Rotate MongoDB credentials, the Gmail SMTP App Password, JWT access and refresh secrets, and the OTP HMAC secret if they may have been exposed. Rotation is a manual operation; this workflow does not read or upload the local environment file.
+The project history notes that earlier archives included a real server environment file. Manually rotate the credentials that may have been exposed; this guide and the diagnostics do not modify `server/.env` or rotate values:
+
+1. Replace the Atlas database user's password in Atlas, update the local `MONGODB_URI`, verify the new connection and read-only index check, then revoke the old password.
+2. Create a replacement Gmail SMTP App Password and update local `SMTP_PASS`. Verify SMTP connectivity without sending a test message, then revoke the old App Password.
+3. Generate separate random values for `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, and `OTP_HASH_SECRET`, and update the local environment. Access/refresh secret rotation invalidates existing sessions; OTP secret rotation invalidates outstanding verification challenges.
+4. Restart the local server and verify the replacement configuration before revoking any old credential that remains active. Coordinate MongoDB and SMTP updates with all local processes using those credentials.
+
+The required environment variable names are `MONGODB_URI`, `SMTP_PASS`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, and `OTP_HASH_SECRET`. Rotation has not been claimed complete; the account owner must perform and confirm it manually.
 
 ## 11. Troubleshooting GitHub Actions
 
@@ -153,7 +179,7 @@ The project history notes that earlier archives included a real server environme
 
 ## 12. Branch protection recommendations
 
-After the first successful bootstrap run, consider configuring `main` in GitHub repository settings to require pull requests and both the **Quality gates** and **MongoDB integration tests** status checks, block force pushes, and prevent branch deletion. Resolve review conversations when reviews are enabled. Do not require an independent approval for a solo developer. These repository administration settings are recommendations and are not changed by the workflow.
+Configure `main` in GitHub repository settings to require pull requests and both the **Quality gates** and **MongoDB integration tests** status checks, block force pushes, and prevent branch deletion. Resolve review conversations when reviews are enabled. Do not require an independent approval for a solo developer; retain the owner's explicit merge approval in the task workflow. These repository administration settings are recommendations and are not changed by CI.
 
 ## 13. Future deployment preparation
 
@@ -162,3 +188,5 @@ When deployment is authorized, choose hosting for the frontend and backend, crea
 ## 14. Privacy and artifact handling
 
 The repository is intended to remain private. Verify visibility in GitHub before pushing. Review staged diffs and downloaded artifacts locally. `.gitignore` excludes local environment files, archives, database files, browser profiles and authentication state, screenshots, and walkthrough recordings. Ignoring a file leaves the local file untouched; it does not remove secrets from existing Git history. If any secret enters history, stop before pushing, rotate it, and plan a separately authorized history remediation.
+
+For a local source archive, commit the intended files first and review `git status`, `git ls-tree -r --name-only HEAD`, and the committed diff. `scripts/create-source-archive.ps1` wraps `git archive` for committed `HEAD`, rejects tracked environment files, dependencies, generated output, browser state, screenshots, recordings, database files, private keys, and other private artifacts, and scans the archive for common credential patterns. It writes under ignored `artifacts/`, reports only paths and finding categories, and never uploads the archive. The equivalent direct command is `git archive --format=zip --output=WorkSync-AI-Source.zip HEAD`; use it only after the same committed-content and secret checks.

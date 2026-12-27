@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
+import bcrypt from 'bcryptjs';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import mongoose, { Types } from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server-core';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../app.js';
+import { AuthSession } from '../models/AuthSession.js';
 import { User } from '../models/User.js';
 import { Workspace } from '../models/Workspace.js';
 import { WorkspaceMember } from '../models/WorkspaceMember.js';
+import { VerificationChallenge } from '../models/VerificationChallenge.js';
 import { createWorkspaceRouter } from '../routes/workspaceRoutes.js';
 import { createWorkspaceService } from '../services/workspaceService.js';
 import {
@@ -45,6 +49,8 @@ async function assertIsolatedDatabase(): Promise<void> {
 async function clearOnlyIsolatedCollections(): Promise<void> {
   await assertIsolatedDatabase();
   await Promise.all([
+    AuthSession.deleteMany({}),
+    VerificationChallenge.deleteMany({}),
     User.deleteMany({}),
     WorkspaceMember.deleteMany({}),
     Workspace.deleteMany({}),
@@ -179,6 +185,57 @@ async function createWorkspaceFixture(ownerId: string, slug: string) {
     status: 'ACTIVE',
   });
   return workspace;
+}
+
+const AUTHENTICATED_TEST_PASSWORD = 'IntegrationPassword2026!';
+const AUTHENTICATED_USERS = ['A', 'B', 'C', 'D', 'E'] as const;
+
+async function createRealAuthenticationFixture() {
+  const identities = Object.fromEntries(
+    AUTHENTICATED_USERS.map((key) => [
+      key,
+      {
+        id: new Types.ObjectId().toString(),
+        name: `Authenticated user ${key}`,
+        email: `authenticated-${key.toLowerCase()}@test.invalid`,
+      },
+    ]),
+  ) as Record<'A' | 'B' | 'C' | 'D' | 'E', Identity>;
+  const passwordHash = await bcrypt.hash(AUTHENTICATED_TEST_PASSWORD, 4);
+  await User.create(
+    Object.values(identities).map((identity) => ({
+      _id: identity.id,
+      name: identity.name,
+      email: identity.email,
+      passwordHash,
+      isEmailVerified: true,
+      emailVerifiedAt: new Date(),
+    })),
+  );
+
+  const app = createApp({
+    clientUrl: 'http://localhost:5173',
+    nodeEnv: 'test',
+    readDatabaseStatus: () => 'connected',
+    ensureWorkspaceIndexes: verifyWorkspaceIndexes,
+  });
+  const agents = Object.fromEntries(
+    AUTHENTICATED_USERS.map((key) => [key, request.agent(app)]),
+  ) as Record<'A' | 'B' | 'C' | 'D' | 'E', ReturnType<typeof request.agent>>;
+
+  for (const key of AUTHENTICATED_USERS) {
+    const login = await agents[key]
+      .post('/api/auth/login')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: identities[key].email, password: AUTHENTICATED_TEST_PASSWORD });
+    expect(login.status).toBe(200);
+    expect(login.body.requiresEmailVerification).toBe(false);
+    expect(login.body.user.id).toBe(identities[key].id);
+    expect(String(login.headers['set-cookie'])).toContain('worksync_access=');
+    expect(String(login.headers['set-cookie'])).toContain('HttpOnly');
+  }
+
+  return { app, agents, identities };
 }
 
 beforeAll(async () => {
@@ -469,5 +526,257 @@ describe('workspace replica-set integration', () => {
     const response = await request(fixture.app).get('/api/workspaces');
     expect(response.status).toBe(401);
     expect(response.body.code).toBe('UNAUTHENTICATED');
+  });
+
+  it('verifies authenticated HTTP workspace CRUD, tenant isolation, and role permissions', async () => {
+    const { app, agents, identities } = await createRealAuthenticationFixture();
+    const anonymousCreate = await request(app)
+      .post('/api/workspaces')
+      .set('Origin', 'http://localhost:5173')
+      .send({ name: 'Anonymous workspace' });
+    expect(anonymousCreate.status).toBe(401);
+
+    const unverifiedId = new Types.ObjectId();
+    await User.create({
+      _id: unverifiedId,
+      name: 'Unverified test identity',
+      email: 'unverified@test.invalid',
+      passwordHash: await bcrypt.hash(AUTHENTICATED_TEST_PASSWORD, 4),
+      isEmailVerified: false,
+    });
+    const unverified = request.agent(app);
+    const unverifiedLogin = await unverified
+      .post('/api/auth/login')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: 'unverified@test.invalid', password: AUTHENTICATED_TEST_PASSWORD });
+    expect(unverifiedLogin.status).toBe(503);
+    expect(String(unverifiedLogin.headers['set-cookie'])).not.toContain('worksync_access=');
+    expect((await unverified.post('/api/workspaces').send({ name: 'No session' })).status).toBe(
+      401,
+    );
+
+    const forgedCreate = await agents.A.post('/api/workspaces')
+      .set('Origin', 'http://localhost:5173')
+      .send({ name: 'Forged owner', ownerId: identities.E.id });
+    expect(forgedCreate.status).toBe(400);
+
+    const alphaResponse = await agents.A.post('/api/workspaces')
+      .set('Origin', 'http://localhost:5173')
+      .send({ name: 'Workspace Alpha', description: 'Created through real login' });
+    expect(alphaResponse.status).toBe(201);
+    const alphaId = new Types.ObjectId(alphaResponse.body.workspace.id);
+    expect(alphaResponse.body.workspace.ownerId).toBe(identities.A.id);
+    expect(alphaResponse.body.workspace.role).toBe('OWNER');
+    expect(await Workspace.countDocuments({ _id: alphaId })).toBe(1);
+    expect(
+      await WorkspaceMember.countDocuments({
+        workspaceId: alphaId,
+        userId: identities.A.id,
+        role: 'OWNER',
+        status: 'ACTIVE',
+      }),
+    ).toBe(1);
+
+    const betaResponse = await agents.B.post('/api/workspaces')
+      .set('Origin', 'http://localhost:5173')
+      .send({ name: 'Workspace Beta' });
+    const gammaResponse = await agents.E.post('/api/workspaces')
+      .set('Origin', 'http://localhost:5173')
+      .send({ name: 'Workspace Gamma' });
+    expect(betaResponse.status).toBe(201);
+    expect(gammaResponse.status).toBe(201);
+    const betaId = new Types.ObjectId(betaResponse.body.workspace.id);
+    const gammaId = new Types.ObjectId(gammaResponse.body.workspace.id);
+    await WorkspaceMember.create([
+      { workspaceId: alphaId, userId: identities.B.id, role: 'ADMIN', status: 'ACTIVE' },
+      { workspaceId: alphaId, userId: identities.C.id, role: 'MANAGER', status: 'ACTIVE' },
+      { workspaceId: alphaId, userId: identities.D.id, role: 'MEMBER', status: 'ACTIVE' },
+      { workspaceId: betaId, userId: identities.A.id, role: 'MEMBER', status: 'ACTIVE' },
+    ]);
+
+    const alphaSlug = alphaResponse.body.workspace.slug as string;
+    const paginatedList = await agents.A.get('/api/workspaces?page=1&limit=1');
+    expect(paginatedList.status).toBe(200);
+    expect(paginatedList.body.pagination).toMatchObject({
+      page: 1,
+      limit: 1,
+      total: 2,
+      totalPages: 2,
+    });
+    expect(paginatedList.body.workspaces).toHaveLength(1);
+    expect((await agents.A.get('/api/workspaces?unsupported=true')).status).toBe(400);
+
+    const visibleByIdentity: Record<'A' | 'B' | 'C' | 'D' | 'E', string[]> = {
+      A: [String(alphaId), String(betaId)],
+      B: [String(alphaId), String(betaId)],
+      C: [String(alphaId)],
+      D: [String(alphaId)],
+      E: [String(gammaId)],
+    };
+    for (const key of AUTHENTICATED_USERS) {
+      const listing = await agents[key].get('/api/workspaces');
+      expect(listing.status).toBe(200);
+      expect(
+        listing.body.workspaces.map((workspace: { id: string }) => workspace.id).sort(),
+      ).toEqual(visibleByIdentity[key].sort());
+    }
+
+    for (const key of ['A', 'B', 'C', 'D'] as const) {
+      expect((await agents[key].get(`/api/workspaces/${alphaId}`)).status).toBe(200);
+    }
+    expect((await agents.E.get(`/api/workspaces/${alphaId}`)).status).toBe(404);
+    expect((await agents.A.get('/api/workspaces/not-an-object-id')).status).toBe(400);
+
+    const adminUpdate = await agents.B.patch(`/api/workspaces/${alphaId}`)
+      .set('Origin', 'http://localhost:5173')
+      .send({ name: 'Alpha renamed by admin' });
+    expect(adminUpdate.status).toBe(200);
+    expect(adminUpdate.body.workspace.slug).toBe(alphaSlug);
+    expect(
+      (
+        await agents.A.patch(`/api/workspaces/${alphaId}`)
+          .set('Origin', 'http://localhost:5173')
+          .send({ description: 'Owner can edit' })
+      ).status,
+    ).toBe(200);
+    for (const key of ['C', 'D'] as const) {
+      expect(
+        (
+          await agents[key]
+            .patch(`/api/workspaces/${alphaId}`)
+            .set('Origin', 'http://localhost:5173')
+            .send({ name: 'Role escalation attempt' })
+        ).status,
+      ).toBe(403);
+    }
+    expect(
+      (
+        await agents.A.patch(`/api/workspaces/${betaId}`)
+          .set('Origin', 'http://localhost:5173')
+          .send({ name: 'Owner in another tenant' })
+      ).status,
+    ).toBe(403);
+    const forgedRole = await agents.A.patch(`/api/workspaces/${alphaId}`)
+      .set('Origin', 'http://localhost:5173')
+      .send({ ownerId: identities.E.id, status: 'ACTIVE', role: 'OWNER' });
+    expect(forgedRole.status).toBe(400);
+    expect(
+      (await agents.E.patch(`/api/workspaces/${alphaId}`).send({ name: 'Non-member' })).status,
+    ).toBe(404);
+
+    for (const key of ['B', 'C', 'D'] as const) {
+      expect(
+        (
+          await agents[key]
+            .delete(`/api/workspaces/${alphaId}`)
+            .set('Origin', 'http://localhost:5173')
+        ).status,
+      ).toBe(403);
+    }
+    expect(
+      (await agents.A.delete(`/api/workspaces/${betaId}`).set('Origin', 'http://localhost:5173'))
+        .status,
+    ).toBe(403);
+
+    const deleted = await agents.A.delete(`/api/workspaces/${alphaId}`).set(
+      'Origin',
+      'http://localhost:5173',
+    );
+    expect(deleted.status).toBe(200);
+    const storedDeleted = await Workspace.findById(alphaId).lean();
+    expect(storedDeleted?.status).toBe('DELETED');
+    expect(storedDeleted?.deletedBy?.toString()).toBe(identities.A.id);
+    expect(storedDeleted?.deletedAt).toBeInstanceOf(Date);
+    expect(await WorkspaceMember.countDocuments({ workspaceId: alphaId })).toBe(4);
+    const activeWorkspaceIds = (await agents.A.get('/api/workspaces')).body.workspaces.map(
+      (workspace: { id: string }) => workspace.id,
+    );
+    expect(activeWorkspaceIds).not.toContain(String(alphaId));
+    expect((await agents.A.get(`/api/workspaces/${alphaId}`)).status).toBe(404);
+    expect(
+      (
+        await agents.A.patch(`/api/workspaces/${alphaId}`)
+          .set('Origin', 'http://localhost:5173')
+          .send({ name: 'Revive deleted workspace' })
+      ).status,
+    ).toBe(404);
+    expect((await agents.B.get(`/api/workspaces/${betaId}`)).status).toBe(200);
+
+    await WorkspaceMember.updateOne(
+      { workspaceId: betaId, userId: identities.A.id },
+      { $set: { status: 'REMOVED' } },
+    );
+    expect((await agents.A.get(`/api/workspaces/${betaId}`)).status).toBe(404);
+    expect(
+      (await agents.A.get('/api/workspaces')).body.workspaces.map((row: { id: string }) => row.id),
+    ).toEqual([]);
+    expect((await agents.E.get(`/api/workspaces/${gammaId}`)).status).toBe(200);
+    expect(
+      (await agents.E.delete(`/api/workspaces/${gammaId}`).set('Origin', 'http://localhost:5173'))
+        .status,
+    ).toBe(200);
+    expect((await agents.E.get('/api/workspaces')).body.workspaces).toEqual([]);
+  });
+
+  it('rejects owner authority when active OWNER membership and ownerId disagree', async () => {
+    const { agents, identities } = await createRealAuthenticationFixture();
+    const created = await agents.A.post('/api/workspaces')
+      .set('Origin', 'http://localhost:5173')
+      .send({ name: 'Inconsistent ownership' });
+    expect(created.status).toBe(201);
+    const workspaceId = new Types.ObjectId(created.body.workspace.id);
+    await WorkspaceMember.create({
+      workspaceId,
+      userId: identities.B.id,
+      role: 'ADMIN',
+      status: 'ACTIVE',
+    });
+    await WorkspaceMember.updateOne(
+      { workspaceId, userId: identities.A.id, role: 'OWNER', status: 'ACTIVE' },
+      { $set: { userId: identities.E.id } },
+    );
+
+    for (const key of ['A', 'B', 'E'] as const) {
+      const details = await agents[key].get(`/api/workspaces/${workspaceId}`);
+      expect(details.status).toBe(503);
+      expect(details.body.code).toBe('WORKSPACE_OWNERSHIP_INCONSISTENT');
+    }
+    expect(
+      (
+        await agents.E.delete(`/api/workspaces/${workspaceId}`).set(
+          'Origin',
+          'http://localhost:5173',
+        )
+      ).status,
+    ).toBe(503);
+    const unchanged = await Workspace.findById(workspaceId).lean();
+    expect(unchanged?.ownerId.toString()).toBe(identities.A.id);
+    expect(unchanged?.status).toBe('ACTIVE');
+    expect(
+      await WorkspaceMember.countDocuments({
+        workspaceId,
+        userId: identities.E.id,
+        role: 'OWNER',
+        status: 'ACTIVE',
+      }),
+    ).toBe(1);
+  });
+
+  it('rejects revoked and expired sessions through the actual access-cookie verifier', async () => {
+    const { agents, identities } = await createRealAuthenticationFixture();
+    expect((await agents.A.get('/api/workspaces')).status).toBe(200);
+    const revokedSession = await AuthSession.findOne({ userId: identities.A.id });
+    expect(revokedSession).not.toBeNull();
+    await AuthSession.updateOne({ _id: revokedSession!._id }, { $set: { revokedAt: new Date() } });
+    expect((await agents.A.get('/api/workspaces')).status).toBe(401);
+
+    expect((await agents.B.get('/api/workspaces')).status).toBe(200);
+    const expiredSession = await AuthSession.findOne({ userId: identities.B.id });
+    expect(expiredSession).not.toBeNull();
+    await AuthSession.updateOne(
+      { _id: expiredSession!._id },
+      { $set: { expiresAt: new Date(Date.now() - 60_000) } },
+    );
+    expect((await agents.B.get('/api/workspaces')).status).toBe(401);
   });
 });

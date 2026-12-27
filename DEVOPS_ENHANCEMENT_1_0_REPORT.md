@@ -8,6 +8,8 @@ Implemented a GitHub Actions quality workflow, a gated artifact delivery job, de
 
 No public deployment, release, external package publication, or database/email operation occurred.
 
+**Historical status:** The repository push and verification outcome recorded here describe the state during Enhancement 1.0. Enhancement 1.1 later pushed the authorized commits and verified the private repository. Phase 2.1.2 is being developed on `fix/phase-2.1.2-backend-readiness`; see [PHASE_2_1_2_REPORT.md](PHASE_2_1_2_REPORT.md) for current backend readiness and CI evidence.
+
 ## B. Existing repository review
 
 - The project is a TypeScript MERN npm-workspace monorepo: React 19/Vite client and Express 5/Mongoose server.
