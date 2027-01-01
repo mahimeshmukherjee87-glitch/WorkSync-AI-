@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "verify:workspace-indexes": "tsx src/scripts/verifyWorkspaceIndexes.ts",
+    "verify:invitation-indexes": "tsx src/scripts/verifyInvitationIndexes.ts",
     "workspace:indexes:prepare": "tsx src/scripts/prepareWorkspaceIndexes.ts",
     "smtp:verify": "tsx src/scripts/verifySmtp.ts",
     "smtp:test-email": "tsx src/scripts/testSmtpEmail.ts"

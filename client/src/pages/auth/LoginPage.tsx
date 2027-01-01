@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, LoaderCircle, LockKeyhole } from 'lucide-react';
@@ -8,6 +8,12 @@ import { z } from 'zod';
 import { AuthAlert, AuthInput, PasswordInput } from '@/components/auth/AuthInput';
 import { authQueryKey } from '@/hooks/useAuth';
 import { getAuthError, loginAccount } from '@/services/authApi';
+import {
+  captureInvitationContinuation,
+  clearInvitationTokenFromBrowserHistory,
+  getInvitationContinuationToken,
+  hasInvitationTokenInRouteState,
+} from '@/services/invitationContinuation';
 
 const loginSchema = z.object({
   email: z.email('Enter a valid email address').max(254),
@@ -18,6 +24,8 @@ type LoginValues = z.infer<typeof loginSchema>;
 
 interface LoginLocationState {
   from?: { pathname?: string };
+  invitationToken?: string;
+  invitationEmail?: string;
 }
 
 export function LoginPage() {
@@ -25,6 +33,7 @@ export function LoginPage() {
   const location = useLocation();
   const queryClient = useQueryClient();
   const state = location.state as LoginLocationState | null;
+  useState(() => captureInvitationContinuation(state));
   const [formError, setFormError] = useState('');
   const mutation = useMutation({ mutationFn: loginAccount, gcTime: 0 });
   const {
@@ -34,8 +43,13 @@ export function LoginPage() {
     formState: { errors },
   } = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '' },
+    defaultValues: { email: state?.invitationEmail ?? '', password: '' },
   });
+  useLayoutEffect(() => {
+    if (location.hash || hasInvitationTokenInRouteState(state)) {
+      clearInvitationTokenFromBrowserHistory();
+    }
+  }, [location.hash, state]);
   async function submitLogin(values: LoginValues) {
     try {
       const result = await mutation.mutateAsync(values);
@@ -43,10 +57,17 @@ export function LoginPage() {
       resetField('password');
       setFormError('');
       if (result.requiresEmailVerification) {
-        navigate('/verify-email', { replace: true, state: { maskedEmail: result.maskedEmail } });
+        navigate('/verify-email', {
+          replace: true,
+          state: { maskedEmail: result.maskedEmail },
+        });
         return;
       }
       queryClient.setQueryData(authQueryKey, result.user);
+      if (getInvitationContinuationToken()) {
+        navigate('/invitations/accept', { replace: true });
+        return;
+      }
       const destination = state?.from?.pathname;
       navigate(destination && !destination.startsWith('/login') ? destination : '/dashboard', {
         replace: true,
@@ -130,7 +151,11 @@ export function LoginPage() {
 
       <p className="mt-7 text-center text-sm text-muted-foreground">
         New to WorkSync AI?{' '}
-        <Link className="font-semibold text-primary hover:underline" to="/register">
+        <Link
+          className="font-semibold text-primary hover:underline"
+          to="/register"
+          state={state?.invitationEmail ? { invitationEmail: state.invitationEmail } : null}
+        >
           Create an account
         </Link>
       </p>

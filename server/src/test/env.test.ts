@@ -17,6 +17,8 @@ describe('server environment validation', () => {
       OTP_RESEND_COOLDOWN_SECONDS: 60,
       OTP_MAX_ATTEMPTS: 5,
       OTP_MAX_RESENDS: 3,
+      INVITATION_EXPIRY_HOURS: 24,
+      INVITATION_RESEND_COOLDOWN_SECONDS: 300,
       SMTP_HOST: undefined,
       SMTP_PORT: 587,
       SMTP_SECURE: false,
@@ -69,5 +71,23 @@ describe('server environment validation', () => {
     expect(getServerConfig({ SMTP_SECURE: 'false' }).SMTP_SECURE).toBe(false);
     expect(getServerConfig({ SMTP_SECURE: 'true' }).SMTP_SECURE).toBe(true);
     expect(() => getServerConfig({ SMTP_SECURE: 'maybe' })).toThrow('SMTP_SECURE');
+  });
+
+  it('validates configurable invitation expiry and resend cooldown bounds', () => {
+    expect(
+      getServerConfig({
+        INVITATION_EXPIRY_HOURS: '48',
+        INVITATION_RESEND_COOLDOWN_SECONDS: '600',
+      }),
+    ).toMatchObject({
+      INVITATION_EXPIRY_HOURS: 48,
+      INVITATION_RESEND_COOLDOWN_SECONDS: 600,
+    });
+    expect(() => getServerConfig({ INVITATION_EXPIRY_HOURS: '0' })).toThrow(
+      'INVITATION_EXPIRY_HOURS',
+    );
+    expect(() => getServerConfig({ INVITATION_RESEND_COOLDOWN_SECONDS: '30' })).toThrow(
+      'INVITATION_RESEND_COOLDOWN_SECONDS',
+    );
   });
 });

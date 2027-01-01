@@ -1,16 +1,27 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
 import { ArrowRight, Check, LoaderCircle } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthAlert, AuthInput, PasswordInput } from '@/components/auth/AuthInput';
 import { getAuthError, registerAccount } from '@/services/authApi';
 import { registerSchema, type RegisterValues } from './registerSchema';
 import { isWithinBcryptInputLimit } from '@/utils/passwordPolicy';
+import {
+  captureInvitationContinuation,
+  clearInvitationTokenFromBrowserHistory,
+  hasInvitationTokenInRouteState,
+} from '@/services/invitationContinuation';
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const locationState = location.state as {
+    invitationToken?: string;
+    invitationEmail?: string;
+  } | null;
+  useState(() => captureInvitationContinuation(locationState));
   const [formError, setFormError] = useState('');
   const mutation = useMutation({ mutationFn: registerAccount, gcTime: 0 });
   const {
@@ -22,8 +33,18 @@ export function RegisterPage() {
   } = useForm<RegisterValues>({
     resolver: zodResolver(registerSchema),
     mode: 'onTouched',
-    defaultValues: { name: '', email: '', password: '', confirmPassword: '' },
+    defaultValues: {
+      name: '',
+      email: locationState?.invitationEmail ?? '',
+      password: '',
+      confirmPassword: '',
+    },
   });
+  useLayoutEffect(() => {
+    if (location.hash || hasInvitationTokenInRouteState(locationState)) {
+      clearInvitationTokenFromBrowserHistory();
+    }
+  }, [location.hash, locationState]);
   async function submitRegistration(values: RegisterValues) {
     try {
       const result = await mutation.mutateAsync({
@@ -156,7 +177,15 @@ export function RegisterPage() {
 
       <p className="mt-6 text-center text-sm text-muted-foreground">
         Already have an account?{' '}
-        <Link className="font-semibold text-primary hover:underline" to="/login">
+        <Link
+          className="font-semibold text-primary hover:underline"
+          to="/login"
+          state={
+            locationState?.invitationEmail
+              ? { invitationEmail: locationState.invitationEmail }
+              : null
+          }
+        >
           Sign in
         </Link>
       </p>

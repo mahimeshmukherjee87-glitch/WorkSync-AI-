@@ -130,4 +130,57 @@ describe('Nodemailer delivery service', () => {
       unknownMailer.sendVerificationEmail('recipient@example.com', 'Taylor', '123456'),
     ).rejects.toMatchObject({ code: 'EMAIL_DELIVERY_UNKNOWN' });
   });
+
+  it('sends a branded invitation and never logs the bearer link', async () => {
+    const infoLog = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const invitationToken = 'invite-secret-that-must-not-be-logged';
+    const transport = {
+      verify: vi.fn(),
+      sendMail: vi.fn().mockResolvedValue({
+        accepted: ['recipient@example.com'],
+        rejected: [],
+        response: '250 2.0.0 OK',
+      }),
+    };
+    const mailer = createEmailService(smtpConfig(), vi.fn().mockReturnValue(transport) as never);
+
+    await expect(
+      mailer.sendWorkspaceInvitationEmail({
+        to: 'recipient@example.com',
+        workspaceName: '<Design Studio>',
+        inviterName: 'Taylor & Jordan',
+        role: 'MANAGER',
+        invitationUrl: `https://worksync.example/invitations/accept#${invitationToken}`,
+        expiresInHours: 24,
+      }),
+    ).resolves.toBe('accepted');
+    const message = transport.sendMail.mock.calls[0]?.[0] as { text: string; html: string };
+    expect(message.text).toContain('<Design Studio>');
+    expect(message.text).toContain('Accept or decline within 24 hours');
+    expect(message.html).toContain('&lt;Design Studio&gt;');
+    expect(message.html).toContain('Taylor &amp; Jordan');
+    expect(JSON.stringify(infoLog.mock.calls)).not.toContain(invitationToken);
+  });
+
+  it('does not report SMTP rejection as successful invitation delivery', async () => {
+    const transport = {
+      verify: vi.fn(),
+      sendMail: vi.fn().mockResolvedValue({
+        accepted: [],
+        rejected: ['recipient@example.com'],
+        response: '550 5.1.1 Recipient rejected',
+      }),
+    };
+    const mailer = createEmailService(smtpConfig(), vi.fn().mockReturnValue(transport) as never);
+    await expect(
+      mailer.sendWorkspaceInvitationEmail({
+        to: 'recipient@example.com',
+        workspaceName: 'Design Studio',
+        inviterName: 'Taylor',
+        role: 'MEMBER',
+        invitationUrl: 'https://worksync.example/invitations/accept#secret',
+        expiresInHours: 24,
+      }),
+    ).rejects.toMatchObject({ statusCode: 503, code: 'EMAIL_DELIVERY_REJECTED' });
+  });
 });

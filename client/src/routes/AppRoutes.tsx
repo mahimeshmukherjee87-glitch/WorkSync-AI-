@@ -6,6 +6,8 @@ import { ModulePage } from '@/pages/ModulePage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { WorkspacesPage } from '@/pages/WorkspacesPage';
 import { WorkspaceDetailPage } from '@/pages/WorkspaceDetailPage';
+import { TeamMembersPage } from '@/pages/TeamMembersPage';
+import { InvitationAcceptancePage } from '@/pages/InvitationAcceptancePage';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { LoginPage } from '@/pages/auth/LoginPage';
 import { RegisterPage } from '@/pages/auth/RegisterPage';
@@ -16,6 +18,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route path="/invitations/accept" element={<InvitationAcceptancePage />} />
       <Route element={<PublicOnlyRoute />}>
         <Route element={<AuthLayout />}>
           <Route path="/login" element={<LoginPage />} />
@@ -28,8 +31,12 @@ export function AppRoutes() {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/workspaces" element={<WorkspacesPage />} />
           <Route path="/workspaces/:workspaceId" element={<WorkspaceDetailPage />} />
+          <Route path="/team" element={<TeamMembersPage />} />
           {navigationItems
-            .filter((item) => item.to !== '/dashboard' && item.to !== '/workspaces')
+            .filter(
+              (item) =>
+                item.to !== '/dashboard' && item.to !== '/workspaces' && item.to !== '/team',
+            )
             .map((item) => (
               <Route
                 key={item.to}
