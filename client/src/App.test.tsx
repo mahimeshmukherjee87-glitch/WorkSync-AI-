@@ -5,7 +5,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
-import uiReducer, { SIDEBAR_COLLAPSED_STORAGE_KEY } from '@/store/uiSlice';
+import uiReducer, { SIDEBAR_COLLAPSED_STORAGE_KEY, setActiveWorkspace } from '@/store/uiSlice';
 import { navigationItems } from '@/components/layout/navigation';
 import { App } from '@/App';
 import { authQueryKey } from '@/hooks/useAuth';
@@ -26,6 +26,7 @@ import {
   verifyEmailCode,
   type PublicUser,
 } from '@/services/authApi';
+import { listWorkspaces } from '@/services/workspaceApi';
 
 vi.mock('@/services/api', () => ({
   fetchHealth: vi.fn().mockResolvedValue({
@@ -72,6 +73,18 @@ vi.mock('@/services/authApi', () => ({
   verifyEmailCode: vi.fn(),
   getAuthError: (error: unknown, fallback: string) =>
     error instanceof Error ? error : new Error(fallback),
+}));
+
+vi.mock('@/services/workspaceApi', () => ({
+  listWorkspaces: vi.fn().mockResolvedValue({
+    workspaces: [],
+    pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
+  }),
+  listAllWorkspaces: vi.fn().mockResolvedValue([]),
+  getWorkspace: vi.fn(),
+  createWorkspace: vi.fn(),
+  updateWorkspace: vi.fn(),
+  deleteWorkspace: vi.fn(),
 }));
 
 const initialViewportWidth = window.innerWidth;
@@ -129,7 +142,7 @@ function renderAt(path: string, currentUser: PublicUser | null = null) {
 
 function renderWithClient(path: string, queryClient: QueryClient) {
   const store = configureStore({ reducer: { ui: uiReducer } });
-  return render(
+  const view = render(
     <Provider store={store}>
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={[path]}>
@@ -138,6 +151,7 @@ function renderWithClient(path: string, queryClient: QueryClient) {
       </QueryClientProvider>
     </Provider>,
   );
+  return { ...view, store };
 }
 
 describe('authentication routes and pages', () => {
@@ -544,6 +558,13 @@ describe('protected dashboard and account menu', () => {
     vi.mocked(logoutAccount).mockResolvedValueOnce(undefined);
     const rendered = renderAt('/dashboard', signedInUser);
     rendered.queryClient.setQueryData(['user-data', 'projects'], ['private project data']);
+    rendered.queryClient.setQueryData(
+      ['workspaces', signedInUser.id, 'all'],
+      ['private workspace data'],
+    );
+    rendered.store.dispatch(
+      setActiveWorkspace({ userId: signedInUser.id, workspaceId: 'workspace-a' }),
+    );
     await screen.findByRole('heading', { name: /good morning, alex/i });
     vi.mocked(fetchCurrentUser).mockResolvedValue(null);
     await user.click(screen.getByRole('button', { name: 'Open user menu for Alex Morgan' }));
@@ -553,13 +574,59 @@ describe('protected dashboard and account menu', () => {
     ).toBeInTheDocument();
     expect(logoutAccount).toHaveBeenCalledOnce();
     expect(rendered.queryClient.getQueryData(['user-data', 'projects'])).toBeUndefined();
+    expect(
+      rendered.queryClient.getQueryData(['workspaces', signedInUser.id, 'all']),
+    ).toBeUndefined();
+    expect(rendered.store.getState().ui.activeWorkspace).toBeNull();
+  });
+
+  it('clears cached workspace data when authentication resolves to a different account', async () => {
+    const rendered = renderAt('/dashboard', signedInUser);
+    await screen.findByRole('heading', { name: /good morning, alex/i });
+    rendered.queryClient.setQueryData(
+      ['workspaces', signedInUser.id, 'all'],
+      ['private workspace data'],
+    );
+    const nextUser: PublicUser = {
+      ...signedInUser,
+      id: 'user-2',
+      name: 'Jordan Lee',
+      email: 'jordan@example.com',
+    };
+    vi.mocked(fetchCurrentUser).mockResolvedValueOnce(nextUser);
+    await rendered.queryClient.invalidateQueries({ queryKey: authQueryKey });
+    expect(
+      await screen.findByRole('heading', { name: /good morning, jordan/i }),
+    ).toBeInTheDocument();
+    expect(
+      rendered.queryClient.getQueryData(['workspaces', signedInUser.id, 'all']),
+    ).toBeUndefined();
+  });
+
+  it('revalidates the session and redirects to login after a workspace request returns 401', async () => {
+    const rendered = renderAt('/workspaces', signedInUser);
+    expect(await screen.findByRole('heading', { name: 'My Workspaces' })).toBeInTheDocument();
+    vi.mocked(fetchCurrentUser).mockResolvedValue(null);
+    vi.mocked(listWorkspaces).mockRejectedValueOnce(
+      Object.assign(new Error('private server detail'), { status: 401 }),
+    );
+    await rendered.queryClient.invalidateQueries({
+      queryKey: ['workspaces', signedInUser.id, 'list'],
+    });
+    expect(
+      await screen.findByRole('heading', { name: /sign in to your workspace/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('private server detail')).not.toBeInTheDocument();
   });
 
   it.each(navigationItems.filter((item) => item.to !== '/dashboard'))(
     'renders the $label module route for a verified user',
     async ({ to, label }) => {
       renderAt(to, signedInUser);
-      expect(await screen.findByRole('heading', { name: label, level: 1 })).toBeInTheDocument();
+      const expectedTitle = to === '/workspaces' ? 'My Workspaces' : label;
+      expect(
+        await screen.findByRole('heading', { name: expectedTitle, level: 1 }),
+      ).toBeInTheDocument();
     },
   );
 

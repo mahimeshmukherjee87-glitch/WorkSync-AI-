@@ -8,6 +8,10 @@ import { navigationItems } from '@/components/layout/navigation';
 import uiReducer, { toggleSidebar } from '@/store/uiSlice';
 import { Sidebar } from '@/components/layout/Sidebar';
 
+vi.mock('@/components/workspaces/WorkspaceSwitcher', () => ({
+  WorkspaceSwitcher: () => null,
+}));
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();

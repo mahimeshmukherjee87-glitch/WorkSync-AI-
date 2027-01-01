@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { NavLink, useLocation } from 'react-router-dom';
-import { ArrowDown, ChevronsLeft, Command, Plus, Sparkles } from 'lucide-react';
+import { ChevronsLeft, Command, Plus, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { navigationItems, groupLabels, type NavItem } from '@/components/layout/navigation';
 import { useAppDispatch, useAppSelector } from '@/hooks/redux';
 import { toggleSidebar } from '@/store/uiSlice';
 import { cn } from '@/utils/cn';
+import { WorkspaceSwitcher } from '@/components/workspaces/WorkspaceSwitcher';
 
 interface SidebarProps {
   compact?: boolean;
@@ -223,28 +224,7 @@ export function Sidebar({ compact = false, forceExpanded = false, onNavigate }: 
         </div>
       </div>
 
-      <button
-        className={cn(
-          'mb-5 flex h-[54px] shrink-0 items-center gap-3 rounded-xl border border-border/90 bg-background text-left transition-[background-color,border-color,box-shadow,width,padding] duration-200 hover:border-primary/25 hover:bg-muted/70 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
-          isCompact ? 'mx-auto h-9 w-9 justify-center gap-0 rounded-lg p-0' : 'w-full px-2.5',
-        )}
-        type="button"
-        aria-label="Sample workspace, demonstration data"
-        title={isCompact ? 'Sample workspace' : undefined}
-      >
-        <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-amber-100 text-[11px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
-          NS
-        </div>
-        <div className="sidebar-label min-w-0 flex-1" data-compact={isCompact}>
-          <p className="truncate text-xs font-semibold text-foreground">Sample workspace</p>
-          <p className="truncate text-[10px] text-muted-foreground">Demonstration data</p>
-        </div>
-        <ArrowDown
-          className="sidebar-label size-3.5 shrink-0 text-muted-foreground"
-          data-compact={isCompact}
-          aria-hidden="true"
-        />
-      </button>
+      <WorkspaceSwitcher compact={isCompact} onNavigate={onNavigate} />
 
       <div
         className="sidebar-navigation-heading mb-2 flex h-6 items-center justify-between px-2"
