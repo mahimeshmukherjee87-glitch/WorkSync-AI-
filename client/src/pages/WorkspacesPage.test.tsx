@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { configureStore } from '@reduxjs/toolkit';
+import { readFileSync } from 'node:fs';
 import { Provider } from 'react-redux';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -60,6 +61,22 @@ const beta: Workspace = {
 };
 let workspaceRecords: Workspace[];
 const initialViewportWidth = window.innerWidth;
+const workspaceStyles = readFileSync('src/index.css', 'utf8');
+
+function expectDialogViewportPosition(dialog: HTMLElement, widthClass: string) {
+  for (const className of [
+    'fixed',
+    'left-1/2',
+    'top-1/2',
+    '-translate-x-1/2',
+    '-translate-y-1/2',
+    'max-h-[calc(100dvh-2rem)]',
+    'overflow-y-auto',
+    widthClass,
+  ]) {
+    expect(dialog.className).toContain(className);
+  }
+}
 
 function renderRoutes(path = '/workspaces') {
   const queryClient = new QueryClient({
@@ -160,6 +177,17 @@ afterEach(() => {
 });
 
 describe('workspace list and management', () => {
+  it('keeps dialog centering intact while the open and close animations scale', () => {
+    for (const animation of ['workspace-dialog-in', 'workspace-dialog-out']) {
+      const keyframes = workspaceStyles.match(
+        new RegExp(`@keyframes ${animation} \\{([\\s\\S]*?)\\n\\}`),
+      )?.[1];
+      expect(keyframes).toBeDefined();
+      expect(keyframes).toContain('scale:');
+      expect(keyframes).not.toMatch(/\btransform\s*:/);
+    }
+  });
+
   it('renders actual workspace fields and server-provided roles without fabricated counts', async () => {
     renderRoutes();
     expect(await screen.findByRole('heading', { name: 'My Workspaces' })).toBeInTheDocument();
@@ -172,6 +200,18 @@ describe('workspace list and management', () => {
     expect(
       screen.getByRole('searchbox', { name: 'Search this page of workspaces' }),
     ).toBeInTheDocument();
+  });
+
+  it('wraps long unbroken descriptions inside shrinkable mobile cards', async () => {
+    const longDescription = 'workspace-description'.repeat(24);
+    workspaceRecords = [{ ...alpha, description: longDescription }];
+    renderRoutes();
+
+    const description = await screen.findByText(longDescription);
+    const card = description.closest('.workspace-card-enter');
+    expect(card).not.toBeNull();
+    expect(card?.className).toContain('min-w-0');
+    expect(description.className).toContain('[overflow-wrap:anywhere]');
   });
 
   it('shows skeletons while the API is pending, then renders returned records', async () => {
@@ -235,6 +275,7 @@ describe('workspace list and management', () => {
     renderRoutes();
     await user.click(await screen.findByRole('button', { name: 'Create workspace' }));
     const dialog = await screen.findByRole('dialog', { name: 'Create workspace' });
+    expectDialogViewportPosition(dialog, 'w-[min(calc(100vw-2rem),32rem)]');
     await user.type(within(dialog).getByLabelText('Workspace name'), 'A');
     await user.click(within(dialog).getByRole('button', { name: 'Create workspace' }));
     expect(
@@ -296,6 +337,7 @@ describe('workspace list and management', () => {
     await user.click(screen.getByRole('button', { name: 'Actions for Alpha Team' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Edit workspace' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit workspace' });
+    expectDialogViewportPosition(dialog, 'w-[min(calc(100vw-2rem),32rem)]');
     expect(within(dialog).getByLabelText('Workspace name')).toHaveValue('Alpha Team');
     await user.clear(within(dialog).getByLabelText('Workspace name'));
     await user.type(within(dialog).getByLabelText('Workspace name'), 'Alpha Studio');
@@ -314,6 +356,7 @@ describe('workspace list and management', () => {
     await user.click(screen.getByRole('button', { name: 'Actions for Alpha Team' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete workspace' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Delete Alpha Team?' });
+    expectDialogViewportPosition(dialog, 'w-[min(calc(100vw-2rem),27rem)]');
     expect(
       within(dialog).getByText(/removed from your active workspace list/i),
     ).toBeInTheDocument();

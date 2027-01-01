@@ -63,7 +63,7 @@ function WorkspaceCard({
   const selection = useWorkspaceSelection(userId);
   return (
     <Card
-      className="workspace-card-enter group flex min-h-[226px] flex-col p-5 transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-lg focus-within:border-primary/30"
+      className="workspace-card-enter group flex min-h-[226px] min-w-0 flex-col p-5 transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-primary/25 hover:shadow-lg focus-within:border-primary/30"
       style={{ animationDelay: `${Math.min(index, 8) * 45}ms` }}
     >
       <div className="flex items-start justify-between gap-3">
@@ -83,7 +83,7 @@ function WorkspaceCard({
       <h2 className="mt-4 truncate text-base font-semibold tracking-tight text-foreground">
         {workspace.name}
       </h2>
-      <p className="mt-1 line-clamp-2 min-h-10 text-sm leading-5 text-muted-foreground">
+      <p className="mt-1 line-clamp-2 min-h-10 [overflow-wrap:anywhere] text-sm leading-5 text-muted-foreground">
         {workspace.description || 'No description added yet.'}
       </p>
       <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-4 text-[10px] text-muted-foreground">
@@ -212,7 +212,7 @@ export function WorkspacesPage() {
           />
         )}
         {visibleWorkspaces.length > 0 && (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {visibleWorkspaces.map((workspace, index) => (
               <WorkspaceCard
                 key={workspace.id}

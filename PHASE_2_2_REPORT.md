@@ -1,6 +1,6 @@
 # WorkSync AI Phase 2.2 — Workspace Frontend and API Integration
 
-- **Date:** 2026-12-28
+- **Date:** 2027-01-01 (final UI stabilization update)
 - **Branch:** `feature/phase-2.2-workspace-frontend`
 - **Implementation commit:** `8dc7b00`
 - **Pull request:** [#6 — Phase 2.2 — Workspace Frontend and API Integration](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/pull/6)
@@ -13,12 +13,11 @@
 | Workspace UI and API integration                       | **Passed**                                                                                      |
 | Role-aware actions and user-scoped workspace selection | **Passed**                                                                                      |
 | Lint and typecheck                                     | **Passed**                                                                                      |
-| Unit tests                                             | **Passed:** 91 client, 99 server, 8 dependency-audit utility tests                              |
+| Unit tests                                             | **Passed:** 93 client, 99 server, 8 dependency-audit utility tests                              |
 | MongoDB integration tests                              | **Passed:** 9 tests using the existing disposable local replica-set setup                       |
 | Production build                                       | **Passed**                                                                                      |
-| Dependency audit                                       | **Passed:** no high or critical findings                                                        |
-| Changed-file formatting                                | **Passed:** all Phase 2.2 files pass Prettier                                                   |
-| Repository-wide `npm run format:check`                 | **Failed:** 18 existing files outside this change are unformatted                               |
+| Dependency audit                                       | **Passed:** production policy; 1 moderate production finding, 0 high/critical                   |
+| Repository-wide `npm run format:check`                 | **Passed:** repository formatted with `npm run format`                                          |
 | Interactive browser review and screenshots             | **Blocked:** no browser automation session or authenticated local browser session was available |
 | Live Atlas writes                                      | **Not performed:** no live records were created or modified                                     |
 | PR merge                                               | **Pending:** requires the user's separate approval                                              |
@@ -124,4 +123,16 @@ No screenshots were captured and no visual browser verification is claimed. The 
 
 ## 10. Remaining work and scope
 
-The repository-wide formatting baseline needs a separate cleanup of its 18 existing files. Visual review and screenshots remain unperformed. Credential rotation remains a separate security task. PR #6 must remain unmerged until explicit approval. No invitations, membership management, projects, tasks, chat, AI, or RAG features were started.
+Visual review and screenshots remain unperformed. Credential rotation remains a separate security task. PR #6 must remain unmerged until explicit approval. No invitations, membership management, projects, tasks, chat, AI, or RAG features were started.
+
+## 11. Final UI stabilization update (2027-01-01)
+
+This update supersedes the earlier formatting and test counts in Section 6.
+
+- Create, edit, and delete dialogs retain viewport-centered positioning while opening and closing, and their content scrolls within short viewports.
+- Workspace cards can shrink in the grid, and long unbroken descriptions wrap inside the mobile card.
+- Regression tests cover dialog centering constraints, scale-only dialog keyframes, and long unbroken card descriptions.
+- `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:integration --workspace server`, `npm run format:check`, `npm run audit:dependencies`, and `npm run build` all passed. Unit results: 93 client tests, 99 server tests, and 8 dependency-audit utility tests; integration: 9 passed.
+- The dependency audit passed production policy with one moderate production finding in `mongoose` and no high or critical production findings. The full tree reports one high and three moderate findings total; development-only entries are one high (`ws`) and two moderate (`@isaacs/nonrecursive-glob-match`, `minimatch`).
+- The initial unprivileged Vite/esbuild test attempt was blocked by the Windows workspace-parent access restriction. The requested test and build commands passed with workspace access; the suite remained enabled.
+- PR #6 remains open and unmerged. GitHub Actions verification for the new stabilization commit is pending and will be recorded after push.

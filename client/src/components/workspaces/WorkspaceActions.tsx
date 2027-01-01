@@ -96,7 +96,7 @@ export function WorkspaceActions({
             <Dialog.Content
               role="alertdialog"
               aria-describedby="delete-workspace-description"
-              className="workspace-dialog-content fixed left-1/2 top-1/2 z-50 w-[min(calc(100vw-2rem),27rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-surface p-5 shadow-2xl outline-none sm:p-6"
+              className="workspace-dialog-content fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[min(calc(100vw-2rem),27rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-surface p-5 shadow-2xl outline-none sm:p-6"
             >
               <Dialog.Title className="text-lg font-semibold text-foreground">
                 Delete {workspace.name}?
