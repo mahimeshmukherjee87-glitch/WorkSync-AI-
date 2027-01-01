@@ -8,6 +8,11 @@ import { AuthAlert, AuthInput, PasswordInput } from '@/components/auth/AuthInput
 import { getAuthError, registerAccount } from '@/services/authApi';
 import { registerSchema, type RegisterValues } from './registerSchema';
 import { isWithinBcryptInputLimit } from '@/utils/passwordPolicy';
+import {
+  captureInvitationContinuation,
+  clearInvitationTokenFromBrowserHistory,
+  hasInvitationTokenInRouteState,
+} from '@/services/invitationContinuation';
 
 export function RegisterPage() {
   const navigate = useNavigate();
@@ -16,7 +21,7 @@ export function RegisterPage() {
     invitationToken?: string;
     invitationEmail?: string;
   } | null;
-  const invitationToken = locationState?.invitationToken ?? window.location.hash.slice(1);
+  useState(() => captureInvitationContinuation(locationState));
   const [formError, setFormError] = useState('');
   const mutation = useMutation({ mutationFn: registerAccount, gcTime: 0 });
   const {
@@ -36,14 +41,10 @@ export function RegisterPage() {
     },
   });
   useLayoutEffect(() => {
-    if (window.location.hash) {
-      window.history.replaceState(
-        window.history.state,
-        '',
-        `${window.location.pathname}${window.location.search}`,
-      );
+    if (location.hash || hasInvitationTokenInRouteState(locationState)) {
+      clearInvitationTokenFromBrowserHistory();
     }
-  }, []);
+  }, [location.hash, locationState]);
   async function submitRegistration(values: RegisterValues) {
     try {
       const result = await mutation.mutateAsync({
@@ -56,7 +57,7 @@ export function RegisterPage() {
       resetField('confirmPassword');
       navigate('/verify-email', {
         replace: true,
-        state: { maskedEmail: result.maskedEmail, invitationToken },
+        state: { maskedEmail: result.maskedEmail },
       });
     } catch (error) {
       const authError = getAuthError(error, 'We could not create your account. Please try again.');
@@ -66,7 +67,7 @@ export function RegisterPage() {
       if (authError.accountCreated && authError.requiresEmailVerification) {
         navigate('/verify-email', {
           replace: true,
-          state: { maskedEmail: authError.maskedEmail, invitationToken },
+          state: { maskedEmail: authError.maskedEmail },
         });
         return;
       }
@@ -176,7 +177,15 @@ export function RegisterPage() {
 
       <p className="mt-6 text-center text-sm text-muted-foreground">
         Already have an account?{' '}
-        <Link className="font-semibold text-primary hover:underline" to="/login">
+        <Link
+          className="font-semibold text-primary hover:underline"
+          to="/login"
+          state={
+            locationState?.invitationEmail
+              ? { invitationEmail: locationState.invitationEmail }
+              : null
+          }
+        >
           Sign in
         </Link>
       </p>

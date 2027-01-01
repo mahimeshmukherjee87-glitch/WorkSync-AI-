@@ -347,13 +347,6 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
     }
   }
 
-  async function expireTokenIfNeeded(digest: string, time: Date): Promise<void> {
-    await WorkspaceInvitation.updateOne(
-      { tokenDigest: digest, status: 'PENDING', expiresAt: { $lte: time } },
-      { $set: { status: 'EXPIRED' } },
-    );
-  }
-
   return {
     async listMembers(
       workspaceIdValue: string,
@@ -596,10 +589,6 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
       const actorId = new Types.ObjectId(actorIdValue);
       const invitationId = new Types.ObjectId(invitationIdValue);
       const time = now();
-      await WorkspaceInvitation.updateOne(
-        { _id: invitationId, workspaceId, status: 'PENDING', expiresAt: { $lte: time } },
-        { $set: { status: 'EXPIRED' } },
-      );
       const token = randomBytes(32).toString('base64url');
       const digest = tokenDigest(token);
       const resent = await inTransaction(
@@ -613,6 +602,15 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
             .lean()) as unknown as InvitationRow | null;
           if (!invitation)
             throw new ApiError(404, 'Invitation not found.', undefined, 'INVITATION_NOT_FOUND');
+          if (!canAssignInvitationRole(actorRole, invitation.role)) {
+            throw new ApiError(
+              403,
+              'You cannot manage this invitation.',
+              undefined,
+              'WORKSPACE_ROLE_FORBIDDEN',
+            );
+          }
+          if (invitation.status === 'EXPIRED') return null;
           if (invitation.status !== 'PENDING') {
             throw new ApiError(
               409,
@@ -622,20 +620,26 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
             );
           }
           if (invitation.expiresAt <= time) {
-            throw new ApiError(
-              410,
-              'This invitation has expired.',
-              undefined,
-              'INVITATION_EXPIRED',
+            const expired = await WorkspaceInvitation.updateOne(
+              {
+                _id: invitationId,
+                workspaceId,
+                status: 'PENDING',
+                tokenDigest: invitation.tokenDigest,
+                expiresAt: { $lte: time },
+              },
+              { $set: { status: 'EXPIRED' } },
+              { session },
             );
-          }
-          if (!canAssignInvitationRole(actorRole, invitation.role)) {
-            throw new ApiError(
-              403,
-              'You cannot manage this invitation.',
-              undefined,
-              'WORKSPACE_ROLE_FORBIDDEN',
-            );
+            if (expired.modifiedCount !== 1) {
+              throw new ApiError(
+                409,
+                'This invitation changed before it could be resent.',
+                undefined,
+                'INVITATION_CHANGED',
+              );
+            }
+            return null;
           }
           const lastAttempt = invitation.lastResentAt ?? invitation.sentAt ?? invitation.createdAt;
           const retryAt = lastAttempt.getTime() + cooldownSeconds * 1000;
@@ -692,6 +696,9 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
         'Unable to resend invitation.',
         'INVITATION_RESEND_FAILED',
       );
+      if (!resent) {
+        throw new ApiError(410, 'This invitation has expired.', undefined, 'INVITATION_EXPIRED');
+      }
 
       await deliverInvitation(invitationId, workspaceId, digest, {
         to: resent.email,
@@ -713,27 +720,27 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
       const actorId = new Types.ObjectId(actorIdValue);
       const invitationId = new Types.ObjectId(invitationIdValue);
       const time = now();
-      await WorkspaceInvitation.updateOne(
-        { _id: invitationId, workspaceId, status: 'PENDING', expiresAt: { $lte: time } },
-        { $set: { status: 'EXPIRED' } },
-      );
-      await inTransaction(
+      const outcome = await inTransaction(
         async (session) => {
           await activeWorkspace(workspaceId, session);
           const actorRole = await acquireActorRole(workspaceId, actorId, session);
           requireTeamManager(actorRole);
           const invitation = (await WorkspaceInvitation.findOne({ _id: invitationId, workspaceId })
+            .select('+tokenDigest')
             .session(session)
             .lean()) as unknown as InvitationRow | null;
           if (!invitation)
             throw new ApiError(404, 'Invitation not found.', undefined, 'INVITATION_NOT_FOUND');
-          if (invitation.status === 'EXPIRED') {
+          if (!canAssignInvitationRole(actorRole, invitation.role)) {
             throw new ApiError(
-              410,
-              'This invitation has expired.',
+              403,
+              'You cannot manage this invitation.',
               undefined,
-              'INVITATION_EXPIRED',
+              'WORKSPACE_ROLE_FORBIDDEN',
             );
+          }
+          if (invitation.status === 'EXPIRED') {
+            return 'expired' as const;
           }
           if (invitation.status !== 'PENDING') {
             throw new ApiError(
@@ -743,13 +750,27 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
               'INVITATION_NOT_PENDING',
             );
           }
-          if (!canAssignInvitationRole(actorRole, invitation.role)) {
-            throw new ApiError(
-              403,
-              'You cannot manage this invitation.',
-              undefined,
-              'WORKSPACE_ROLE_FORBIDDEN',
+          if (invitation.expiresAt <= time) {
+            const expired = await WorkspaceInvitation.updateOne(
+              {
+                _id: invitationId,
+                workspaceId,
+                status: 'PENDING',
+                tokenDigest: invitation.tokenDigest,
+                expiresAt: { $lte: time },
+              },
+              { $set: { status: 'EXPIRED' } },
+              { session },
             );
+            if (expired.modifiedCount !== 1) {
+              throw new ApiError(
+                409,
+                'This invitation changed before it could be revoked.',
+                undefined,
+                'INVITATION_CHANGED',
+              );
+            }
+            return 'expired' as const;
           }
           const revoked = await WorkspaceInvitation.updateOne(
             { _id: invitationId, workspaceId, status: 'PENDING' },
@@ -764,10 +785,14 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
               'INVITATION_CHANGED',
             );
           }
+          return 'revoked' as const;
         },
         'Unable to revoke invitation.',
         'INVITATION_REVOKE_FAILED',
       );
+      if (outcome === 'expired') {
+        throw new ApiError(410, 'This invitation has expired.', undefined, 'INVITATION_EXPIRED');
+      }
     },
 
     async updateMemberRole(
@@ -944,9 +969,7 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
       if (!validToken(token))
         throw new ApiError(404, 'Invitation link is invalid.', undefined, 'INVITATION_INVALID');
       const digest = tokenDigest(token);
-      const time = now();
-      await expireTokenIfNeeded(digest, time);
-      return inTransaction(
+      const outcome = await inTransaction(
         async (session) => {
           const invitation = (await WorkspaceInvitation.findOne({ tokenDigest: digest })
             .select('+tokenDigest')
@@ -954,6 +977,14 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
             .lean()) as unknown as InvitationRow | null;
           if (!invitation)
             throw new ApiError(404, 'Invitation link is invalid.', undefined, 'INVITATION_INVALID');
+          if (normalizeEmail(user.email) !== invitation.email) {
+            throw new ApiError(
+              403,
+              'Sign in with the verified email address that received this invitation.',
+              undefined,
+              'INVITATION_EMAIL_MISMATCH',
+            );
+          }
           if (invitation.status !== 'PENDING') {
             if (invitation.status === 'EXPIRED') {
               throw new ApiError(
@@ -970,26 +1001,27 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
               `INVITATION_${invitation.status}`,
             );
           }
+          const time = now();
           if (invitation.expiresAt <= time) {
-            await WorkspaceInvitation.updateOne(
-              { _id: invitation._id, status: 'PENDING' },
+            const expired = await WorkspaceInvitation.updateOne(
+              {
+                _id: invitation._id,
+                tokenDigest: digest,
+                status: 'PENDING',
+                expiresAt: { $lte: time },
+              },
               { $set: { status: 'EXPIRED' } },
               { session },
             );
-            throw new ApiError(
-              410,
-              'This invitation has expired.',
-              undefined,
-              'INVITATION_EXPIRED',
-            );
-          }
-          if (normalizeEmail(user.email) !== invitation.email) {
-            throw new ApiError(
-              403,
-              'Sign in with the verified email address that received this invitation.',
-              undefined,
-              'INVITATION_EMAIL_MISMATCH',
-            );
+            if (expired.modifiedCount !== 1) {
+              throw new ApiError(
+                409,
+                'This invitation changed before it could be accepted.',
+                undefined,
+                'INVITATION_CHANGED',
+              );
+            }
+            return { expired: true as const };
           }
           const workspace = await activeWorkspace(invitation.workspaceId, session);
           const existing = await WorkspaceMember.findOne({
@@ -1055,11 +1087,19 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
               'INVITATION_ALREADY_USED',
             );
           }
-          return { workspaceId: String(workspace._id), workspaceName: workspace.name };
+          return {
+            expired: false as const,
+            workspaceId: String(workspace._id),
+            workspaceName: workspace.name,
+          };
         },
         'Unable to accept invitation.',
         'INVITATION_ACCEPT_FAILED',
       );
+      if (outcome.expired) {
+        throw new ApiError(410, 'This invitation has expired.', undefined, 'INVITATION_EXPIRED');
+      }
+      return { workspaceId: outcome.workspaceId, workspaceName: outcome.workspaceName };
     },
 
     async declineInvitation(token: string, user: PublicUser): Promise<void> {
@@ -1073,9 +1113,7 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
       if (!validToken(token))
         throw new ApiError(404, 'Invitation link is invalid.', undefined, 'INVITATION_INVALID');
       const digest = tokenDigest(token);
-      const time = now();
-      await expireTokenIfNeeded(digest, time);
-      await inTransaction(
+      const outcome = await inTransaction(
         async (session) => {
           const invitation = (await WorkspaceInvitation.findOne({ tokenDigest: digest })
             .select('+tokenDigest')
@@ -1083,6 +1121,14 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
             .lean()) as unknown as InvitationRow | null;
           if (!invitation)
             throw new ApiError(404, 'Invitation link is invalid.', undefined, 'INVITATION_INVALID');
+          if (normalizeEmail(user.email) !== invitation.email) {
+            throw new ApiError(
+              403,
+              'Sign in with the verified email address that received this invitation.',
+              undefined,
+              'INVITATION_EMAIL_MISMATCH',
+            );
+          }
           if (invitation.status !== 'PENDING') {
             if (invitation.status === 'EXPIRED') {
               throw new ApiError(
@@ -1099,26 +1145,27 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
               `INVITATION_${invitation.status}`,
             );
           }
+          const time = now();
           if (invitation.expiresAt <= time) {
-            await WorkspaceInvitation.updateOne(
-              { _id: invitation._id, status: 'PENDING' },
+            const expired = await WorkspaceInvitation.updateOne(
+              {
+                _id: invitation._id,
+                tokenDigest: digest,
+                status: 'PENDING',
+                expiresAt: { $lte: time },
+              },
               { $set: { status: 'EXPIRED' } },
               { session },
             );
-            throw new ApiError(
-              410,
-              'This invitation has expired.',
-              undefined,
-              'INVITATION_EXPIRED',
-            );
-          }
-          if (normalizeEmail(user.email) !== invitation.email) {
-            throw new ApiError(
-              403,
-              'Sign in with the verified email address that received this invitation.',
-              undefined,
-              'INVITATION_EMAIL_MISMATCH',
-            );
+            if (expired.modifiedCount !== 1) {
+              throw new ApiError(
+                409,
+                'This invitation changed before it could be declined.',
+                undefined,
+                'INVITATION_CHANGED',
+              );
+            }
+            return 'expired' as const;
           }
           const declined = await WorkspaceInvitation.updateOne(
             {
@@ -1138,10 +1185,14 @@ export function createWorkspaceTeamService(options: WorkspaceTeamServiceOptions 
               'INVITATION_ALREADY_USED',
             );
           }
+          return 'declined' as const;
         },
         'Unable to decline invitation.',
         'INVITATION_DECLINE_FAILED',
       );
+      if (outcome === 'expired') {
+        throw new ApiError(410, 'This invitation has expired.', undefined, 'INVITATION_EXPIRED');
+      }
     },
   };
 }

@@ -4,6 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { InvitationAcceptancePage } from '@/pages/InvitationAcceptancePage';
+import {
+  clearInvitationContinuation,
+  getInvitationContinuationToken,
+  setInvitationContinuation,
+} from '@/services/invitationContinuation';
 import type { Workspace } from '@/services/workspaceApi';
 
 const mocks = vi.hoisted(() => ({
@@ -60,17 +65,14 @@ function LocationDisplay() {
   return <p>Current route: {useLocation().pathname}</p>;
 }
 
-function renderPage() {
+function renderPage(routeState: unknown = null) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter
-        initialEntries={[
-          { pathname: '/invitations/accept', state: { invitationToken: 'safe-test-token' } },
-        ]}
-      >
+      <MemoryRouter initialEntries={[{ pathname: '/invitations/accept', state: routeState }]}>
         <Routes>
           <Route path="/invitations/accept" element={<InvitationAcceptancePage />} />
+          <Route path="/login" element={<LocationDisplay />} />
           <Route path="/workspaces/:workspaceId" element={<LocationDisplay />} />
         </Routes>
       </MemoryRouter>
@@ -79,6 +81,8 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  clearInvitationContinuation();
+  setInvitationContinuation('safe-test-token');
   mocks.user = { id: 'user-a', email: 'invitee@example.test', isEmailVerified: true };
   mocks.preview = { data: invitation, isPending: false, isError: false };
   mocks.selection.selectWorkspace.mockReset();
@@ -90,7 +94,10 @@ beforeEach(() => {
   mocks.listAllWorkspaces.mockReset().mockResolvedValue([workspace]);
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  clearInvitationContinuation();
+});
 
 describe('invitation acceptance', () => {
   it('accepts only for the matching verified email and selects the newly authorized workspace', async () => {
@@ -98,11 +105,12 @@ describe('invitation acceptance', () => {
     renderPage();
     expect(screen.getByText(/invited you to join/i)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Accept invitation' }));
-    await waitFor(() => expect(mocks.accept.mutateAsync).toHaveBeenCalledWith('safe-test-token'));
+    await waitFor(() => expect(mocks.accept.mutateAsync).toHaveBeenCalledWith());
     expect(mocks.selection.selectWorkspace).toHaveBeenCalledWith(workspace);
     expect(
       await screen.findByText(`Current route: /workspaces/${workspace.id}`),
     ).toBeInTheDocument();
+    expect(getInvitationContinuationToken()).toBeNull();
   });
 
   it('requires the invited email and does not expose acceptance to another signed-in account', () => {
@@ -111,14 +119,16 @@ describe('invitation acceptance', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('verified email address');
     expect(screen.queryByRole('button', { name: 'Accept invitation' })).not.toBeInTheDocument();
     expect(mocks.accept.mutateAsync).not.toHaveBeenCalled();
+    expect(getInvitationContinuationToken()).toBe('safe-test-token');
   });
 
   it('supports declining and prevents actions on unavailable invitations', async () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(screen.getByRole('button', { name: 'Decline' }));
-    await waitFor(() => expect(mocks.decline.mutateAsync).toHaveBeenCalledWith('safe-test-token'));
-    expect(await screen.findByRole('status')).toHaveTextContent('You declined this invitation.');
+    await waitFor(() => expect(mocks.decline.mutateAsync).toHaveBeenCalledWith());
+    expect(await screen.findByText('You declined this invitation.')).toBeInTheDocument();
+    expect(getInvitationContinuationToken()).toBeNull();
 
     cleanup();
     mocks.preview = {
@@ -126,8 +136,40 @@ describe('invitation acceptance', () => {
       isPending: false,
       isError: false,
     };
+    setInvitationContinuation('safe-test-token');
     renderPage();
     expect(screen.getByText('This workspace is not currently available.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept invitation' })).not.toBeInTheDocument();
+  });
+
+  it('strips bearer tokens from legacy browser history while retaining the memory continuation', async () => {
+    window.history.replaceState(
+      {
+        usr: { invitationToken: 'legacy-history-token', invitationEmail: 'invitee@example.test' },
+        key: 'legacy-entry',
+        idx: 2,
+      },
+      '',
+      '/invitations/accept#legacy-history-token',
+    );
+    renderPage({
+      invitationToken: 'legacy-history-token',
+      invitationEmail: 'invitee@example.test',
+    });
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe('');
+      expect(window.history.state.usr).toEqual({ invitationEmail: 'invitee@example.test' });
+    });
+    expect(getInvitationContinuationToken()).toBe('legacy-history-token');
+    expect(JSON.stringify(window.history.state)).not.toContain('legacy-history-token');
+  });
+
+  it('clears the continuation when the user explicitly leaves the invitation flow', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole('button', { name: 'Leave invitation flow' }));
+    expect(await screen.findByText('Current route: /login')).toBeInTheDocument();
+    expect(getInvitationContinuationToken()).toBeNull();
   });
 });

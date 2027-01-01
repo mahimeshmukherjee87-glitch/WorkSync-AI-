@@ -14,6 +14,12 @@ import {
 } from '@/hooks/useWorkspaceTeam';
 import { listAllWorkspaces } from '@/services/workspaceApi';
 import { workspaceKeys } from '@/hooks/useWorkspaces';
+import {
+  captureInvitationContinuation,
+  clearInvitationContinuation,
+  clearInvitationTokenFromBrowserHistory,
+  hasInvitationTokenInRouteState,
+} from '@/services/invitationContinuation';
 
 interface InvitationRouteState {
   invitationToken?: string;
@@ -25,35 +31,49 @@ export function InvitationAcceptancePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const routeState = location.state as InvitationRouteState | null;
-  const [token] = useState(() => routeState?.invitationToken ?? window.location.hash.slice(1));
+  const [token, setToken] = useState(() => captureInvitationContinuation(routeState));
   const [notice, setNotice] = useState(routeState?.notice ?? '');
+  const [completed, setCompleted] = useState(false);
   const auth = useAuth();
   const userId = auth.data?.id;
   const workspaceSelection = useWorkspaceSelection(userId);
-  const preview = useInvitationPreview(token || null);
+  const preview = useInvitationPreview();
   const accept = useAcceptInvitation(userId);
   const decline = useDeclineInvitation();
   const logout = useLogout();
 
   useLayoutEffect(() => {
-    if (window.location.hash) {
-      window.history.replaceState(
-        window.history.state,
-        '',
-        `${window.location.pathname}${window.location.search}`,
-      );
+    if (location.hash || hasInvitationTokenInRouteState(routeState)) {
+      clearInvitationTokenFromBrowserHistory();
     }
-  }, []);
+  }, [location.hash, routeState]);
 
-  async function openAuth(path: '/login' | '/register') {
-    navigate(`${path}#${encodeURIComponent(token)}`, {
-      state: { invitationToken: token, invitationEmail: preview.data?.email },
-    });
+  function clearFlow(): void {
+    clearInvitationContinuation();
+    setToken(null);
+    queryClient.removeQueries({ queryKey: ['invitation-preview'] });
+  }
+
+  function abandonInvitation(): void {
+    clearFlow();
+    navigate('/login', { replace: true });
+  }
+
+  function openAuth(path: '/login' | '/register') {
+    navigate(path, { state: { invitationEmail: preview.data?.email } });
   }
 
   async function acceptInvite() {
+    if (!token) return;
+    let result: Awaited<ReturnType<typeof accept.mutateAsync>>;
     try {
-      const result = await accept.mutateAsync(token);
+      result = await accept.mutateAsync();
+    } catch (error) {
+      setNotice(teamErrorMessage(error, 'The invitation could not be accepted.'));
+      return;
+    }
+    clearFlow();
+    try {
       if (userId) {
         const workspaces = await queryClient.fetchQuery({
           queryKey: workspaceKeys.all(userId),
@@ -71,15 +91,19 @@ export function InvitationAcceptancePage() {
       }
       setNotice(`You joined ${result.workspaceName}. Open the workspaces list to continue.`);
       navigate('/workspaces', { replace: true });
-    } catch (error) {
-      setNotice(teamErrorMessage(error, 'The invitation could not be accepted.'));
+    } catch {
+      setNotice(`You joined ${result.workspaceName}. Open the workspaces list to continue.`);
+      navigate('/workspaces', { replace: true });
     }
   }
 
   async function declineInvite() {
+    if (!token) return;
     try {
-      await decline.mutateAsync(token);
+      await decline.mutateAsync();
       setNotice('You declined this invitation.');
+      clearFlow();
+      setCompleted(true);
     } catch (error) {
       setNotice(teamErrorMessage(error, 'The invitation could not be declined.'));
     }
@@ -88,12 +112,29 @@ export function InvitationAcceptancePage() {
   async function handleDifferentAccount() {
     try {
       await logout.mutateAsync();
-      await openAuth('/login');
+      openAuth('/login');
     } catch {
       setNotice(
         'Your session could not be cleared. Try signing out again before using another account.',
       );
     }
+  }
+
+  if (completed) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-background px-4 py-8 text-foreground">
+        <section className="w-full max-w-lg rounded-2xl border border-border bg-surface p-6 text-center shadow-card sm:p-8">
+          <CheckCircle2 className="mx-auto size-8 text-emerald-600 dark:text-emerald-400" />
+          <h1 className="mt-4 font-display text-2xl font-semibold">Invitation declined</h1>
+          <p className="mt-2 text-sm text-muted-foreground" role="status">
+            {notice}
+          </p>
+          <Button asChild variant="outline" className="mt-5">
+            <Link to="/workspaces">Go to workspaces</Link>
+          </Button>
+        </section>
+      </main>
+    );
   }
 
   if (!token) {
@@ -145,6 +186,9 @@ export function InvitationAcceptancePage() {
             </AuthAlert>
             <Button asChild variant="outline">
               <Link to="/login">Go to sign in</Link>
+            </Button>
+            <Button variant="ghost" onClick={abandonInvitation}>
+              Leave invitation flow
             </Button>
           </div>
         ) : preview.data ? (
@@ -240,6 +284,9 @@ export function InvitationAcceptancePage() {
                 {notice}
               </p>
             )}
+            <Button className="mt-5" variant="ghost" onClick={abandonInvitation}>
+              Leave invitation flow
+            </Button>
           </>
         ) : null}
       </section>

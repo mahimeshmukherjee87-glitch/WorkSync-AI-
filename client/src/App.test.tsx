@@ -27,6 +27,11 @@ import {
   type PublicUser,
 } from '@/services/authApi';
 import { listWorkspaces } from '@/services/workspaceApi';
+import {
+  clearInvitationContinuation,
+  getInvitationContinuationToken,
+  setInvitationContinuation,
+} from '@/services/invitationContinuation';
 
 vi.mock('@/services/api', () => ({
   fetchHealth: vi.fn().mockResolvedValue({
@@ -95,6 +100,7 @@ const initialViewportWidth = window.innerWidth;
 
 afterEach(() => {
   cleanup();
+  clearInvitationContinuation();
   vi.restoreAllMocks();
   Object.defineProperty(window, 'innerWidth', {
     configurable: true,
@@ -102,6 +108,7 @@ afterEach(() => {
   });
 });
 beforeEach(() => {
+  clearInvitationContinuation();
   window.localStorage.clear();
   vi.clearAllMocks();
   vi.mocked(fetchCurrentUser).mockResolvedValue(null);
@@ -148,7 +155,9 @@ function RouteStateProbe() {
   const location = useLocation();
   const state = location.state as { invitationToken?: string } | null;
   return (
-    <output data-testid="route-state-probe">{`${location.pathname}:${state?.invitationToken ?? ''}`}</output>
+    <output data-testid="route-state-probe">
+      {`${location.pathname}:${state?.invitationToken ?? ''}:${getInvitationContinuationToken() ?? ''}`}
+    </output>
   );
 }
 
@@ -323,8 +332,9 @@ describe('authentication routes and pages', () => {
     );
   });
 
-  it('preserves invitation state through a first-login OTP challenge', async () => {
+  it('keeps the invitation only in memory through a first-login OTP challenge', async () => {
     const user = userEvent.setup();
+    setInvitationContinuation('safe-invitation-token');
     vi.mocked(loginAccount).mockResolvedValueOnce({
       success: true,
       requiresEmailVerification: true,
@@ -336,21 +346,21 @@ describe('authentication routes and pages', () => {
       deliveryStatus: 'accepted',
       message: 'Verification required.',
     });
-    renderAt('/login', null, {
-      invitationToken: 'safe-invitation-token',
-      invitationEmail: 'invitee@example.com',
-    });
+    renderAt('/login', null, { invitationEmail: 'invitee@example.com' });
     expect(await screen.findByLabelText('Email address')).toHaveValue('invitee@example.com');
     await user.type(screen.getByLabelText('Password'), 'BetterPassword2026');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByRole('heading', { name: /check your inbox/i })).toBeInTheDocument();
     expect(screen.getByTestId('route-state-probe')).toHaveTextContent(
-      '/verify-email:safe-invitation-token',
+      '/verify-email::safe-invitation-token',
     );
+    expect(getInvitationContinuationToken()).toBe('safe-invitation-token');
+    expect(window.localStorage.getItem('safe-invitation-token')).toBeNull();
   });
 
-  it('prefills new invite registration and carries the invitation through OTP verification', async () => {
+  it('keeps an invitation in memory from registration through OTP verification', async () => {
     const user = userEvent.setup();
+    setInvitationContinuation('safe-invitation-token');
     vi.mocked(registerAccount).mockResolvedValueOnce({
       success: true,
       requiresEmailVerification: true,
@@ -363,10 +373,7 @@ describe('authentication routes and pages', () => {
       deliveryStatus: 'accepted',
     });
     vi.mocked(verifyEmailCode).mockResolvedValueOnce(signedInUser);
-    renderAt('/register', null, {
-      invitationToken: 'safe-invitation-token',
-      invitationEmail: 'invitee@example.com',
-    });
+    renderAt('/register', null, { invitationEmail: 'invitee@example.com' });
     await user.type(await screen.findByLabelText('Full name'), 'Taylor Morgan');
     expect(screen.getByLabelText('Email address')).toHaveValue('invitee@example.com');
     await user.type(screen.getByLabelText('Password', { selector: 'input' }), 'BetterPassword2026');
@@ -374,8 +381,9 @@ describe('authentication routes and pages', () => {
     await user.click(screen.getByRole('button', { name: 'Create account' }));
     expect(await screen.findByRole('heading', { name: /check your inbox/i })).toBeInTheDocument();
     expect(screen.getByTestId('route-state-probe')).toHaveTextContent(
-      '/verify-email:safe-invitation-token',
+      '/verify-email::safe-invitation-token',
     );
+    expect(getInvitationContinuationToken()).toBe('safe-invitation-token');
 
     const code = await screen.findByRole('textbox', { name: 'Six-digit email verification code' });
     await user.type(code, '123456');
@@ -383,10 +391,11 @@ describe('authentication routes and pages', () => {
     await waitFor(
       () =>
         expect(screen.getByTestId('route-state-probe')).toHaveTextContent(
-          '/invitations/accept:safe-invitation-token',
+          '/invitations/accept::safe-invitation-token',
         ),
       { timeout: 2500 },
     );
+    expect(getInvitationContinuationToken()).toBe('safe-invitation-token');
   });
 
   it('sends a returning verified user directly to the dashboard without an OTP step', async () => {

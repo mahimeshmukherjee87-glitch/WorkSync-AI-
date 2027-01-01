@@ -1064,6 +1064,102 @@ describe('workspace team and invitation integration', () => {
     expect(JSON.stringify(failed.body)).not.toContain('private SMTP response');
   });
 
+  it('authorizes the actor and invitation role before expiring invitations during resend or revoke', async () => {
+    const fixture = await seedIdentities();
+    const delivery = vi
+      .spyOn(emailService, 'sendWorkspaceInvitationEmail')
+      .mockResolvedValue('accepted');
+    const base = `/api/workspaces/${fixture.alphaId}`;
+    const adminInvitation = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: 'admin-target@test.invalid', role: 'ADMIN' });
+    const memberInvitation = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: 'member-target@test.invalid', role: 'MEMBER' });
+    expect(adminInvitation.status).toBe(201);
+    expect(memberInvitation.status).toBe(201);
+
+    const expiredAt = new Date(Date.now() - 1_000);
+    await WorkspaceInvitation.updateMany(
+      { _id: { $in: [adminInvitation.body.invitation.id, memberInvitation.body.invitation.id] } },
+      { $set: { expiresAt: expiredAt } },
+    );
+    const before = await WorkspaceInvitation.find({
+      _id: { $in: [adminInvitation.body.invitation.id, memberInvitation.body.invitation.id] },
+    })
+      .select('+tokenDigest')
+      .sort({ email: 1 })
+      .lean();
+
+    const adminCannotResendAdminInvitation = await request(fixture.app)
+      .post(`${base}/invitations/${adminInvitation.body.invitation.id}/resend`)
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173');
+    const adminCannotRevokeAdminInvitation = await request(fixture.app)
+      .delete(`${base}/invitations/${adminInvitation.body.invitation.id}`)
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173');
+    const managerCannotResendMemberInvitation = await request(fixture.app)
+      .post(`${base}/invitations/${memberInvitation.body.invitation.id}/resend`)
+      .set('Cookie', 'worksync_access=integration-user-C')
+      .set('Origin', 'http://localhost:5173');
+    const managerCannotRevokeMemberInvitation = await request(fixture.app)
+      .delete(`${base}/invitations/${memberInvitation.body.invitation.id}`)
+      .set('Cookie', 'worksync_access=integration-user-C')
+      .set('Origin', 'http://localhost:5173');
+
+    expect([
+      adminCannotResendAdminInvitation.status,
+      adminCannotRevokeAdminInvitation.status,
+      managerCannotResendMemberInvitation.status,
+      managerCannotRevokeMemberInvitation.status,
+    ]).toEqual([403, 403, 403, 403]);
+    const afterUnauthorizedAttempts = await WorkspaceInvitation.find({
+      _id: { $in: [adminInvitation.body.invitation.id, memberInvitation.body.invitation.id] },
+    })
+      .select('+tokenDigest')
+      .sort({ email: 1 })
+      .lean();
+    expect(afterUnauthorizedAttempts).toHaveLength(2);
+    expect(
+      afterUnauthorizedAttempts.map((item) => ({
+        status: item.status,
+        expiresAt: item.expiresAt,
+        tokenDigest: item.tokenDigest,
+        updatedAt: item.updatedAt,
+      })),
+    ).toEqual(
+      before.map((item) => ({
+        status: item.status,
+        expiresAt: item.expiresAt,
+        tokenDigest: item.tokenDigest,
+        updatedAt: item.updatedAt,
+      })),
+    );
+    expect(delivery).toHaveBeenCalledTimes(2);
+
+    const authorizedExpiredRevoke = await request(fixture.app)
+      .delete(`${base}/invitations/${adminInvitation.body.invitation.id}`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173');
+    const authorizedExpiredResend = await request(fixture.app)
+      .post(`${base}/invitations/${memberInvitation.body.invitation.id}/resend`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173');
+    expect(authorizedExpiredRevoke.status).toBe(410);
+    expect(authorizedExpiredResend.status).toBe(410);
+    expect(
+      await WorkspaceInvitation.find({
+        _id: { $in: [adminInvitation.body.invitation.id, memberInvitation.body.invitation.id] },
+      }).distinct('status'),
+    ).toEqual(['EXPIRED']);
+    expect(delivery).toHaveBeenCalledTimes(2);
+  });
+
   it('expires invitations and accepts concurrent requests only once', async () => {
     const fixture = await seedIdentities();
     const delivery = vi
@@ -1074,7 +1170,7 @@ describe('workspace team and invitation integration', () => {
       .post(`${base}/invitations`)
       .set('Cookie', 'worksync_access=integration-user-A')
       .set('Origin', 'http://localhost:5173')
-      .send({ email: 'expired@test.invalid', role: 'MEMBER' });
+      .send({ email: fixture.identities.E.email, role: 'MEMBER' });
     const expiredToken = new URL(delivery.mock.calls[0]![0].invitationUrl).hash.slice(1);
     await WorkspaceInvitation.updateOne(
       { _id: created.body.invitation.id },
@@ -1091,12 +1187,53 @@ describe('workspace team and invitation integration', () => {
       .post('/api/invitations/preview')
       .send({ token: expiredToken });
     expect(expiredPreview.body.invitation.status).toBe('EXPIRED');
+    const wrongAccountExpiredAccept = await request(fixture.app)
+      .post('/api/invitations/accept')
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173')
+      .send({ token: expiredToken });
+    expect(wrongAccountExpiredAccept.status).toBe(403);
+    expect((await WorkspaceInvitation.findById(created.body.invitation.id).lean())?.status).toBe(
+      'PENDING',
+    );
     const expiredAccept = await request(fixture.app)
       .post('/api/invitations/accept')
       .set('Cookie', 'worksync_access=integration-user-E')
       .set('Origin', 'http://localhost:5173')
       .send({ token: expiredToken });
     expect(expiredAccept.status).toBe(410);
+    expect((await WorkspaceInvitation.findById(created.body.invitation.id).lean())?.status).toBe(
+      'EXPIRED',
+    );
+
+    const expiredDeclineCreated = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: fixture.identities.E.email, role: 'MEMBER' });
+    const expiredDeclineToken = new URL(delivery.mock.calls[1]![0].invitationUrl).hash.slice(1);
+    await WorkspaceInvitation.updateOne(
+      { _id: expiredDeclineCreated.body.invitation.id },
+      { $set: { expiresAt: new Date(Date.now() - 1_000) } },
+    );
+    const wrongAccountExpiredDecline = await request(fixture.app)
+      .post('/api/invitations/decline')
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173')
+      .send({ token: expiredDeclineToken });
+    expect(wrongAccountExpiredDecline.status).toBe(403);
+    expect(
+      (await WorkspaceInvitation.findById(expiredDeclineCreated.body.invitation.id).lean())?.status,
+    ).toBe('PENDING');
+    const expiredDecline = await request(fixture.app)
+      .post('/api/invitations/decline')
+      .set('Cookie', 'worksync_access=integration-user-E')
+      .set('Origin', 'http://localhost:5173')
+      .send({ token: expiredDeclineToken });
+    expect(expiredDecline.status).toBe(410);
+    expect(
+      (await WorkspaceInvitation.findById(expiredDeclineCreated.body.invitation.id).lean())?.status,
+    ).toBe('EXPIRED');
 
     const concurrent = await request(fixture.app)
       .post(`${base}/invitations`)
@@ -1104,7 +1241,7 @@ describe('workspace team and invitation integration', () => {
       .set('Origin', 'http://localhost:5173')
       .send({ email: fixture.identities.E.email, role: 'MEMBER' });
     expect(concurrent.status).toBe(201);
-    const concurrentToken = new URL(delivery.mock.calls[1]![0].invitationUrl).hash.slice(1);
+    const concurrentToken = new URL(delivery.mock.calls[2]![0].invitationUrl).hash.slice(1);
     const results = await Promise.all(
       [1, 2].map(() =>
         request(fixture.app)

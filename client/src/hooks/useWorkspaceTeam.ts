@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   acceptInvitation,
@@ -14,6 +15,11 @@ import {
   type WorkspaceRole,
 } from '@/services/teamApi';
 import { workspaceKeys } from '@/hooks/useWorkspaces';
+import {
+  getInvitationContinuationToken,
+  getInvitationContinuationVersion,
+  subscribeToInvitationContinuation,
+} from '@/services/invitationContinuation';
 
 export const teamKeys = {
   root: ['workspace-team'] as const,
@@ -65,6 +71,12 @@ function invalidateTeam(
   });
 }
 
+function readInvitationTokenForRequest(): string {
+  const token = getInvitationContinuationToken();
+  if (!token) throw new Error('Invitation continuation is unavailable.');
+  return token;
+}
+
 export function useCreateTeamInvitation(userId: string, workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -110,20 +122,32 @@ export function useRemoveTeamMember(userId: string, workspaceId: string) {
   });
 }
 
-export function useInvitationPreview(token: string | null) {
+export function useInvitationPreview() {
+  const continuationVersion = useSyncExternalStore(
+    subscribeToInvitationContinuation,
+    getInvitationContinuationVersion,
+    getInvitationContinuationVersion,
+  );
+  const tokenAvailable = Boolean(getInvitationContinuationToken());
   return useQuery({
-    queryKey: ['invitation-preview', token ?? 'none'],
-    queryFn: () => previewInvitation(token!),
-    enabled: Boolean(token),
+    queryKey: ['invitation-preview', continuationVersion],
+    queryFn: () => {
+      const token = getInvitationContinuationToken();
+      if (!token) throw new Error('Invitation continuation is unavailable.');
+      return previewInvitation(token);
+    },
+    enabled: tokenAvailable,
     retry: false,
     staleTime: 0,
+    gcTime: 0,
   });
 }
 
 export function useAcceptInvitation(userId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: acceptInvitation,
+    mutationFn: () => acceptInvitation(readInvitationTokenForRequest()),
+    gcTime: 0,
     onSuccess: () => {
       if (userId) {
         void queryClient.invalidateQueries({ queryKey: workspaceKeys.lists(userId) });
@@ -138,5 +162,8 @@ export function useAcceptInvitation(userId: string | undefined) {
 }
 
 export function useDeclineInvitation() {
-  return useMutation({ mutationFn: declineInvitation });
+  return useMutation({
+    mutationFn: () => declineInvitation(readInvitationTokenForRequest()),
+    gcTime: 0,
+  });
 }

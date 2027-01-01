@@ -62,6 +62,14 @@ The API re-reads active membership and workspace state for protected operations.
 - GET invitation lists and POST preview do not write invitation state. Expiry is displayed from timestamps and is persisted when a state-changing action handles an expired invitation.
 - No real invitation email was sent and no live Atlas data was written during this work.
 
+## Security stabilization
+
+- Resend and revoke now resolve active workspace membership, actor role, and target invitation role before any expiry or status write. Expired state changes happen inside the transaction and commit before the API returns the expired response.
+- Accept and decline now verify the authenticated user's verified email against the invitation before recording expiry. A wrong-account attempt against an expired invitation leaves the invitation record unchanged.
+- Regression coverage checks status, expiry, digest, and `updatedAt` remain unchanged after unauthorized resend/revoke attempts, and checks wrong-account accept/decline attempts do not persist expiry.
+- Invitation tokens now live in a module-scoped in-memory continuation across login, registration, and OTP. Routes carry only non-secret email hints; the browser history entry and fragment are sanitized on legacy links.
+- Invitation preview query keys contain only an in-memory generation number. Accept/decline mutations read the token at execution time rather than retaining it in mutation variables. Tokens clear after acceptance, decline, or explicit abandonment.
+
 ## Files created and modified
 
 Created:
@@ -100,8 +108,8 @@ No package dependency was added. No real `.env` file was modified.
 | `npm run lint`                                | Passed                                                         |
 | `npm run typecheck`                           | Passed                                                         |
 | `npm run format:check`                        | Passed                                                         |
-| `npm test`                                    | Passed: client 113/113, server 112/112, audit-policy tests 8/8 |
-| `npm run test:integration --workspace server` | Passed: 13/13 on an isolated temporary MongoDB replica set     |
+| `npm test`                                    | Passed: client 119/119, server 112/112, audit-policy tests 8/8 |
+| `npm run test:integration --workspace server` | Passed: 14/14 on an isolated temporary MongoDB replica set     |
 | `npm run audit:dependencies`                  | Policy passed; existing findings listed below                  |
 | `npm run build`                               | Passed for client and server                                   |
 
@@ -127,8 +135,8 @@ No screenshot is included. A browser-control session was not available in this e
 
 - Branch: `feature/phase-2.3-team-membership`
 - Base commit at branch creation: `88accc4` (synchronized `main`)
-- Implementation commit: `a9919e5` (`feat: implement phase 2.3 team membership`), pushed to `origin/feature/phase-2.3-team-membership`.
-- Pull request: not created. The connected GitHub integration returned HTTP 403 (`Resource not accessible by integration`), and GitHub CLI is not installed in this environment. The branch is ready at <https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/pull/new/feature/phase-2.3-team-membership>.
-- GitHub Actions: no PR checks have run because the PR could not be created. Local checks are listed above; CI status remains blocked pending PR creation.
+- Pull request: [#7](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-/pull/7), targeting `main`.
+- Prior verified PR head: `16fcc82`; the user confirmed its current Quality gates and MongoDB integration checks passed.
+- Security stabilization commit and post-push GitHub Actions results: pending verification. The final report will be updated after the new PR run completes.
 
-The branch will target `main`. No merge, deployment, repository visibility change, or security setting change is authorized or planned in this phase.
+No merge, deployment, repository visibility change, or security setting change was performed. Phase 3 was not started.

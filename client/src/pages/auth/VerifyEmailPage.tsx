@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, CheckCircle2, LoaderCircle, MailCheck } from 'lucide-react';
@@ -13,6 +13,12 @@ import {
   resendEmailCode,
   verifyEmailCode,
 } from '@/services/authApi';
+import {
+  captureInvitationContinuation,
+  clearInvitationTokenFromBrowserHistory,
+  getInvitationContinuationToken,
+  hasInvitationTokenInRouteState,
+} from '@/services/invitationContinuation';
 
 const otpFormSchema = z.object({ otp: z.string().regex(/^\d{6}$/, 'Enter all six digits') });
 type OtpForm = z.infer<typeof otpFormSchema>;
@@ -34,6 +40,7 @@ export function VerifyEmailPage() {
     deliveryAccepted?: boolean;
     invitationToken?: string;
   } | null;
+  useState(() => captureInvitationContinuation(locationState));
   const stateEmail = locationState?.maskedEmail;
   const [clock, setClock] = useState(() => Date.now());
   const [verified, setVerified] = useState(false);
@@ -54,6 +61,12 @@ export function VerifyEmailPage() {
     defaultValues: { otp: '' },
   });
   const otpValue = useWatch({ control, name: 'otp' }) ?? '';
+
+  useLayoutEffect(() => {
+    if (location.hash || hasInvitationTokenInRouteState(locationState)) {
+      clearInvitationTokenFromBrowserHistory();
+    }
+  }, [location.hash, locationState]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 1000);
@@ -86,13 +99,11 @@ export function VerifyEmailPage() {
     onSuccess: (user) => {
       setVerified(true);
       window.setTimeout(() => {
-        queryClient.setQueryData(authQueryKey, user);
-        if (locationState?.invitationToken) {
-          navigate('/invitations/accept', {
-            replace: true,
-            state: { invitationToken: locationState.invitationToken },
-          });
+        if (getInvitationContinuationToken()) {
+          navigate('/invitations/accept', { replace: true });
+          queryClient.setQueryData(authQueryKey, user);
         } else {
+          queryClient.setQueryData(authQueryKey, user);
           navigate('/dashboard', { replace: true });
         }
       }, 800);
