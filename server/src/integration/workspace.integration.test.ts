@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
 import cookieParser from 'cookie-parser';
+import { createHash } from 'node:crypto';
 import express from 'express';
 import mongoose, { Types } from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server-core';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { AuthSession } from '../models/AuthSession.js';
 import { User } from '../models/User.js';
 import { Workspace } from '../models/Workspace.js';
 import { WorkspaceMember } from '../models/WorkspaceMember.js';
+import { WorkspaceInvitation } from '../models/WorkspaceInvitation.js';
+import { createInvitationRouter } from '../routes/invitationRoutes.js';
 import { VerificationChallenge } from '../models/VerificationChallenge.js';
 import { createWorkspaceRouter } from '../routes/workspaceRoutes.js';
 import { createWorkspaceService } from '../services/workspaceService.js';
@@ -20,6 +23,8 @@ import {
 } from '../services/workspaceIndexReadiness.js';
 import { errorHandler } from '../middlewares/errorHandler.js';
 import { ApiError } from '../utils/ApiError.js';
+import { emailService } from '../services/emailService.js';
+import { verifyInvitationIndexes } from '../services/invitationIndexReadiness.js';
 
 const TEST_DATABASE = 'worksync_ai_phase_2_1_1_test';
 const TEST_PASSWORD_HASH = '$2a$10$test-only-placeholder-hash-not-a-usable-credential';
@@ -51,6 +56,7 @@ async function clearOnlyIsolatedCollections(): Promise<void> {
   await Promise.all([
     AuthSession.deleteMany({}),
     VerificationChallenge.deleteMany({}),
+    WorkspaceInvitation.deleteMany({}),
     User.deleteMany({}),
     WorkspaceMember.deleteMany({}),
     Workspace.deleteMany({}),
@@ -102,19 +108,31 @@ async function seedIdentities(): Promise<TenantFixture> {
       { ...identity, avatar: null, isEmailVerified: true as const, emailVerifiedAt: new Date() },
     ]),
   );
+  const authenticate = async (token: string) => {
+    const user = tokens.get(token);
+    if (!user) throw new ApiError(401, 'Authentication required', undefined, 'UNAUTHENTICATED');
+    return user;
+  };
   const app = express();
   app.use(express.json());
   app.use(cookieParser());
   app.use(
     '/api/workspaces',
     createWorkspaceRouter({
-      authenticate: async (token) => {
-        const user = tokens.get(token);
-        if (!user) throw new ApiError(401, 'Authentication required', undefined, 'UNAUTHENTICATED');
-        return user;
-      },
+      authenticate,
       readDatabaseStatus: () => 'connected',
       ensureWorkspaceIndexes: verifyWorkspaceIndexes,
+      ensureInvitationIndexes: verifyInvitationIndexes,
+      clientUrl: 'http://localhost:5173',
+      nodeEnv: 'test',
+    }),
+  );
+  app.use(
+    '/api/invitations',
+    createInvitationRouter({
+      authenticate,
+      readDatabaseStatus: () => 'connected',
+      ensureInvitationIndexes: verifyInvitationIndexes,
       clientUrl: 'http://localhost:5173',
       nodeEnv: 'test',
     }),
@@ -254,11 +272,14 @@ beforeAll(async () => {
     User.createIndexes(),
     Workspace.createIndexes(),
     WorkspaceMember.createIndexes(),
+    WorkspaceInvitation.createIndexes(),
   ]);
   await verifyWorkspaceIndexes();
+  await verifyInvitationIndexes();
 }, 180_000);
 
 beforeEach(clearOnlyIsolatedCollections);
+afterEach(() => vi.restoreAllMocks());
 
 afterAll(async () => {
   if (mongoose.connection.readyState === 1) {
@@ -778,5 +799,333 @@ describe('workspace replica-set integration', () => {
       { $set: { expiresAt: new Date(Date.now() - 60_000) } },
     );
     expect((await agents.B.get('/api/workspaces')).status).toBe(401);
+  });
+});
+
+describe('workspace team and invitation integration', () => {
+  it('creates digest-only invitations, enforces recipient identity, and accepts once', async () => {
+    const fixture = await seedIdentities();
+    const delivery = vi
+      .spyOn(emailService, 'sendWorkspaceInvitationEmail')
+      .mockResolvedValue('accepted');
+    const created = await request(fixture.app)
+      .post(`/api/workspaces/${fixture.alphaId}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: fixture.identities.E.email.toUpperCase(), role: 'MEMBER' });
+    expect(created.status).toBe(201);
+    expect(created.body.invitation).toMatchObject({
+      email: fixture.identities.E.email,
+      role: 'MEMBER',
+      status: 'PENDING',
+      deliveryStatus: 'SENT',
+    });
+    expect(JSON.stringify(created.body)).not.toContain('tokenDigest');
+    expect(delivery).toHaveBeenCalledOnce();
+    const link = delivery.mock.calls[0]?.[0].invitationUrl;
+    expect(link).toContain('/invitations/accept#');
+    const token = new URL(link!).hash.slice(1);
+    const record = await WorkspaceInvitation.findById(created.body.invitation.id)
+      .select('+tokenDigest')
+      .lean();
+    expect(record?.tokenDigest).toBe(createHash('sha256').update(token).digest('hex'));
+    expect(record?.tokenDigest).not.toBe(token);
+
+    const preview = await request(fixture.app).post('/api/invitations/preview').send({ token });
+    expect(preview.status).toBe(200);
+    expect(preview.body.invitation).toMatchObject({
+      workspaceName: 'Alpha',
+      role: 'MEMBER',
+      status: 'PENDING',
+      workspaceAvailable: true,
+    });
+    const listed = await request(fixture.app)
+      .get(`/api/workspaces/${fixture.alphaId}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A');
+    expect(listed.status).toBe(200);
+    expect(listed.body.invitations[0]).not.toHaveProperty('tokenDigest');
+
+    const wrongAccount = await request(fixture.app)
+      .post('/api/invitations/accept')
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173')
+      .send({ token });
+    expect(wrongAccount.status).toBe(403);
+    expect(wrongAccount.body.code).toBe('INVITATION_EMAIL_MISMATCH');
+
+    const accepted = await request(fixture.app)
+      .post('/api/invitations/accept')
+      .set('Cookie', 'worksync_access=integration-user-E')
+      .set('Origin', 'http://localhost:5173')
+      .send({ token });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.workspaceId).toBe(String(fixture.alphaId));
+    const replay = await request(fixture.app)
+      .post('/api/invitations/accept')
+      .set('Cookie', 'worksync_access=integration-user-E')
+      .set('Origin', 'http://localhost:5173')
+      .send({ token });
+    expect(replay.status).toBe(409);
+    expect(
+      await WorkspaceMember.countDocuments({
+        workspaceId: fixture.alphaId,
+        userId: fixture.identities.E.id,
+        status: 'ACTIVE',
+      }),
+    ).toBe(1);
+  });
+
+  it('enforces the OWNER and ADMIN matrix, prevents owner/self changes, and soft-removes members', async () => {
+    const fixture = await seedIdentities();
+    vi.spyOn(emailService, 'sendWorkspaceInvitationEmail').mockResolvedValue('accepted');
+    const base = `/api/workspaces/${fixture.alphaId}`;
+    const memberList = await request(fixture.app)
+      .get(`${base}/members?page=1&limit=20`)
+      .set('Cookie', 'worksync_access=integration-user-C');
+    expect(memberList.status).toBe(200);
+    expect(memberList.body.pagination.total).toBe(4);
+
+    const adminInvite = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: 'new-person@test.invalid', role: 'ADMIN' });
+    expect(adminInvite.status).toBe(403);
+    const allowedAdminInvite = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: 'new-person@test.invalid', role: 'MANAGER' });
+    expect(allowedAdminInvite.status).toBe(201);
+    const managerInviteList = await request(fixture.app)
+      .get(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-C');
+    expect(managerInviteList.status).toBe(403);
+    const managerInvite = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-C')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: 'another-person@test.invalid', role: 'MEMBER' });
+    expect(managerInvite.status).toBe(403);
+
+    const ownerMember = memberList.body.members.find(
+      (member: { userId: string }) => member.userId === fixture.identities.A.id,
+    );
+    const adminMember = memberList.body.members.find(
+      (member: { userId: string }) => member.userId === fixture.identities.B.id,
+    );
+    const managerMember = memberList.body.members.find(
+      (member: { userId: string }) => member.userId === fixture.identities.C.id,
+    );
+    const memberMember = memberList.body.members.find(
+      (member: { userId: string }) => member.userId === fixture.identities.D.id,
+    );
+    expect(ownerMember).toBeTruthy();
+    expect(adminMember).toBeTruthy();
+    const selfRoleChange = await request(fixture.app)
+      .patch(`${base}/members/${adminMember.id}`)
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173')
+      .send({ role: 'MEMBER' });
+    expect(selfRoleChange.status).toBe(403);
+    const adminCannotChangeAdmin = await request(fixture.app)
+      .patch(`${base}/members/${adminMember.id}`)
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173')
+      .send({ role: 'MANAGER' });
+    expect(adminCannotChangeAdmin.status).toBe(403);
+    const adminCannotAssignAdmin = await request(fixture.app)
+      .patch(`${base}/members/${memberMember.id}`)
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173')
+      .send({ role: 'ADMIN' });
+    expect(adminCannotAssignAdmin.status).toBe(403);
+    const adminCannotRemoveOwner = await request(fixture.app)
+      .delete(`${base}/members/${ownerMember.id}`)
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173');
+    expect(adminCannotRemoveOwner.status).toBe(403);
+    const ownerCannotDemoteOwner = await request(fixture.app)
+      .patch(`${base}/members/${ownerMember.id}`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ role: 'ADMIN' });
+    expect(ownerCannotDemoteOwner.status).toBe(403);
+
+    const adminRoleChange = await request(fixture.app)
+      .patch(`${base}/members/${memberMember.id}`)
+      .set('Cookie', 'worksync_access=integration-user-B')
+      .set('Origin', 'http://localhost:5173')
+      .send({ role: 'MANAGER' });
+    expect(adminRoleChange.status).toBe(200);
+    expect(adminRoleChange.body.member.role).toBe('MANAGER');
+    const removed = await request(fixture.app)
+      .delete(`${base}/members/${managerMember.id}`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173');
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(await WorkspaceMember.findById(managerMember.id).select('status').lean()).toMatchObject({
+      status: 'REMOVED',
+    });
+    const afterRemoval = await request(fixture.app)
+      .get(`${base}/members`)
+      .set('Cookie', 'worksync_access=integration-user-A');
+    expect(afterRemoval.body.pagination.total).toBe(3);
+    expect(
+      (
+        await request(fixture.app)
+          .get(`${base}/members`)
+          .set('Cookie', 'worksync_access=integration-user-C')
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await request(fixture.app)
+          .get(`/api/workspaces/${fixture.gammaId}/members`)
+          .set('Cookie', 'worksync_access=integration-user-A')
+      ).status,
+    ).toBe(404);
+    expect((await request(fixture.app).get(`${base}/members`)).status).toBe(401);
+  });
+
+  it('prevents duplicate invitations, rotates resend tokens, expires and revokes links, and reports SMTP failure', async () => {
+    const fixture = await seedIdentities();
+    const delivery = vi
+      .spyOn(emailService, 'sendWorkspaceInvitationEmail')
+      .mockResolvedValue('accepted');
+    const base = `/api/workspaces/${fixture.alphaId}`;
+    const created = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: fixture.identities.E.email, role: 'MEMBER' });
+    expect(created.status).toBe(201);
+    const oldToken = new URL(delivery.mock.calls[0]![0].invitationUrl).hash.slice(1);
+    const duplicate = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: fixture.identities.E.email.toUpperCase(), role: 'MANAGER' });
+    expect(duplicate.status).toBe(409);
+
+    await WorkspaceInvitation.updateOne(
+      { _id: created.body.invitation.id },
+      { $set: { lastResentAt: new Date(Date.now() - 10 * 60_000) } },
+    );
+    const resent = await request(fixture.app)
+      .post(`${base}/invitations/${created.body.invitation.id}/resend`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173');
+    expect(resent.status).toBe(200);
+    expect(resent.body.invitation.resendCount).toBe(1);
+    const newToken = new URL(delivery.mock.calls[1]![0].invitationUrl).hash.slice(1);
+    expect(newToken).not.toBe(oldToken);
+    expect(
+      (await request(fixture.app).post('/api/invitations/preview').send({ token: oldToken }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await request(fixture.app).post('/api/invitations/preview').send({ token: newToken }))
+        .status,
+    ).toBe(200);
+
+    const tooSoon = await request(fixture.app)
+      .post(`${base}/invitations/${created.body.invitation.id}/resend`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173');
+    expect(tooSoon.status).toBe(429);
+    const revoked = await request(fixture.app)
+      .delete(`${base}/invitations/${created.body.invitation.id}`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173');
+    expect(revoked.status, JSON.stringify(revoked.body)).toBe(200);
+    expect(
+      (await request(fixture.app).post('/api/invitations/preview').send({ token: newToken })).body
+        .invitation.status,
+    ).toBe('REVOKED');
+
+    delivery.mockRejectedValueOnce(new Error('private SMTP response'));
+    const failed = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: 'failed-delivery@test.invalid', role: 'MEMBER' });
+    expect(failed.status).toBe(503);
+    const listed = await request(fixture.app)
+      .get(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A');
+    expect(listed.body.invitations).toContainEqual(
+      expect.objectContaining({
+        email: 'failed-delivery@test.invalid',
+        deliveryStatus: 'FAILED',
+        deliveryErrorCode: 'EMAIL_DELIVERY_FAILED',
+      }),
+    );
+    expect(JSON.stringify(failed.body)).not.toContain('private SMTP response');
+  });
+
+  it('expires invitations and accepts concurrent requests only once', async () => {
+    const fixture = await seedIdentities();
+    const delivery = vi
+      .spyOn(emailService, 'sendWorkspaceInvitationEmail')
+      .mockResolvedValue('accepted');
+    const base = `/api/workspaces/${fixture.alphaId}`;
+    const created = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: 'expired@test.invalid', role: 'MEMBER' });
+    const expiredToken = new URL(delivery.mock.calls[0]![0].invitationUrl).hash.slice(1);
+    await WorkspaceInvitation.updateOne(
+      { _id: created.body.invitation.id },
+      { $set: { expiresAt: new Date(Date.now() - 1_000) } },
+    );
+    const expiredListed = await request(fixture.app)
+      .get(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A');
+    expect(expiredListed.body.invitations[0].status).toBe('EXPIRED');
+    expect((await WorkspaceInvitation.findById(created.body.invitation.id).lean())?.status).toBe(
+      'PENDING',
+    );
+    const expiredPreview = await request(fixture.app)
+      .post('/api/invitations/preview')
+      .send({ token: expiredToken });
+    expect(expiredPreview.body.invitation.status).toBe('EXPIRED');
+    const expiredAccept = await request(fixture.app)
+      .post('/api/invitations/accept')
+      .set('Cookie', 'worksync_access=integration-user-E')
+      .set('Origin', 'http://localhost:5173')
+      .send({ token: expiredToken });
+    expect(expiredAccept.status).toBe(410);
+
+    const concurrent = await request(fixture.app)
+      .post(`${base}/invitations`)
+      .set('Cookie', 'worksync_access=integration-user-A')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: fixture.identities.E.email, role: 'MEMBER' });
+    expect(concurrent.status).toBe(201);
+    const concurrentToken = new URL(delivery.mock.calls[1]![0].invitationUrl).hash.slice(1);
+    const results = await Promise.all(
+      [1, 2].map(() =>
+        request(fixture.app)
+          .post('/api/invitations/accept')
+          .set('Cookie', 'worksync_access=integration-user-E')
+          .set('Origin', 'http://localhost:5173')
+          .send({ token: concurrentToken }),
+      ),
+    );
+    expect(results.filter((result) => result.status === 200)).toHaveLength(1);
+    expect(
+      results
+        .filter((result) => result.status !== 200)
+        .every((result) => [409, 503].includes(result.status)),
+    ).toBe(true);
+    expect(
+      await WorkspaceMember.countDocuments({
+        workspaceId: fixture.alphaId,
+        userId: fixture.identities.E.id,
+        status: 'ACTIVE',
+      }),
+    ).toBe(1);
   });
 });

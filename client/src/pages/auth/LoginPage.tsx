@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, LoaderCircle, LockKeyhole } from 'lucide-react';
@@ -18,6 +18,8 @@ type LoginValues = z.infer<typeof loginSchema>;
 
 interface LoginLocationState {
   from?: { pathname?: string };
+  invitationToken?: string;
+  invitationEmail?: string;
 }
 
 export function LoginPage() {
@@ -25,6 +27,7 @@ export function LoginPage() {
   const location = useLocation();
   const queryClient = useQueryClient();
   const state = location.state as LoginLocationState | null;
+  const invitationToken = state?.invitationToken ?? window.location.hash.slice(1);
   const [formError, setFormError] = useState('');
   const mutation = useMutation({ mutationFn: loginAccount, gcTime: 0 });
   const {
@@ -34,8 +37,17 @@ export function LoginPage() {
     formState: { errors },
   } = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '' },
+    defaultValues: { email: state?.invitationEmail ?? '', password: '' },
   });
+  useLayoutEffect(() => {
+    if (window.location.hash) {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${window.location.search}`,
+      );
+    }
+  }, []);
   async function submitLogin(values: LoginValues) {
     try {
       const result = await mutation.mutateAsync(values);
@@ -43,10 +55,17 @@ export function LoginPage() {
       resetField('password');
       setFormError('');
       if (result.requiresEmailVerification) {
-        navigate('/verify-email', { replace: true, state: { maskedEmail: result.maskedEmail } });
+        navigate('/verify-email', {
+          replace: true,
+          state: { maskedEmail: result.maskedEmail, invitationToken },
+        });
         return;
       }
       queryClient.setQueryData(authQueryKey, result.user);
+      if (invitationToken) {
+        navigate('/invitations/accept', { replace: true, state: { invitationToken } });
+        return;
+      }
       const destination = state?.from?.pathname;
       navigate(destination && !destination.startsWith('/login') ? destination : '/dashboard', {
         replace: true,
@@ -58,7 +77,7 @@ export function LoginPage() {
       if (authError.requiresEmailVerification) {
         navigate('/verify-email', {
           replace: true,
-          state: { maskedEmail: authError.maskedEmail },
+          state: { maskedEmail: authError.maskedEmail, invitationToken },
         });
         return;
       }

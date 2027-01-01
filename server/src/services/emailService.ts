@@ -8,6 +8,19 @@ export interface VerificationEmailService {
   sendVerificationEmail(to: string, name: string, otp: string): Promise<'accepted'>;
 }
 
+export interface WorkspaceInvitationEmailInput {
+  to: string;
+  workspaceName: string;
+  inviterName: string;
+  role: 'ADMIN' | 'MANAGER' | 'MEMBER';
+  invitationUrl: string;
+  expiresInHours: number;
+}
+
+export interface WorkspaceInvitationEmailService {
+  sendWorkspaceInvitationEmail(input: WorkspaceInvitationEmailInput): Promise<'accepted'>;
+}
+
 export type VerificationEmailStatus = 'pending' | 'accepted' | 'rejected' | 'unknown' | 'failed';
 
 type TransportFactory = typeof nodemailer.createTransport;
@@ -92,7 +105,7 @@ function isSmtpConfigured(config: ServerConfig): boolean {
 export function createEmailService(
   config: ServerConfig = getServerConfig(),
   createTransport: TransportFactory = nodemailer.createTransport,
-): VerificationEmailService {
+): VerificationEmailService & WorkspaceInvitationEmailService {
   const configured = isSmtpConfigured(config);
   let transporter: Transporter | undefined;
 
@@ -235,6 +248,97 @@ export function createEmailService(
         if (error instanceof ApiError) throw error;
         const diagnostic = safeSmtpDiagnostic(error);
         console.warn('[email] Verification message submission failed.', diagnostic);
+        throw new ApiError(
+          503,
+          'Email delivery is temporarily unavailable. Please try again later.',
+          undefined,
+          'EMAIL_DELIVERY_FAILED',
+        );
+      }
+    },
+    async sendWorkspaceInvitationEmail({
+      to,
+      workspaceName,
+      inviterName,
+      role,
+      invitationUrl,
+      expiresInHours,
+    }) {
+      if (!config.SMTP_FROM_EMAIL) {
+        throw new ApiError(
+          503,
+          'Email delivery is not configured',
+          undefined,
+          'EMAIL_DELIVERY_UNAVAILABLE',
+        );
+      }
+      const safeWorkspaceName = escapeHtml(workspaceName);
+      const safeInviterName = escapeHtml(inviterName);
+      const safeInvitationUrl = escapeHtml(invitationUrl);
+      const safeFromName = escapeHtml(config.SMTP_FROM_NAME);
+      const subject = 'You are invited to join a WorkSync AI workspace';
+      const text = [
+        `Hello,`,
+        '',
+        `${inviterName} invited you to join ${workspaceName} as ${role}.`,
+        '',
+        `Accept or decline within ${expiresInHours} hours: ${invitationUrl}`,
+        '',
+        'If you did not expect this invitation, you can ignore this email.',
+      ].join('\n');
+      const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;background:#f5f6fb;font-family:Arial,Helvetica,sans-serif;color:#1b2030">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:36px 12px;background:#f5f6fb"><tr><td align="center">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#fff;border:1px solid #e7e8f0;border-radius:18px;overflow:hidden">
+      <tr><td style="padding:26px 32px;background:#6257d9;color:#fff;font-size:18px;font-weight:700">${safeFromName}</td></tr>
+      <tr><td style="padding:32px"><h1 style="margin:0 0 12px;font-size:23px;line-height:1.3">You are invited to a workspace</h1>
+        <p style="margin:0 0 12px;color:#555b6b;line-height:1.6"><strong>${safeInviterName}</strong> invited you to join <strong>${safeWorkspaceName}</strong> as <strong>${role}</strong>.</p>
+        <p style="margin:0 0 24px;color:#73798a;font-size:13px;line-height:1.6">This invitation expires in ${expiresInHours} hours.</p>
+        <a href="${safeInvitationUrl}" style="display:inline-block;border-radius:12px;background:#6257d9;padding:12px 20px;color:#fff;text-decoration:none;font-weight:700">Review invitation</a>
+        <p style="margin:24px 0 0;color:#73798a;font-size:13px;line-height:1.6">If you did not expect this invitation, you can ignore this email.</p>
+      </td></tr>
+      <tr><td style="padding:18px 32px;border-top:1px solid #ececf2;color:#85899a;font-size:12px">WorkSync AI Â· Your work, in sync</td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`;
+
+      try {
+        console.info('[email] Workspace invitation submission started.');
+        const info = await getTransporter().sendMail({
+          from: { name: config.SMTP_FROM_NAME, address: config.SMTP_FROM_EMAIL },
+          to,
+          subject,
+          text,
+          html,
+        });
+        const acceptedCount = numericArrayLength(info, 'accepted');
+        const rejectedCount = numericArrayLength(info, 'rejected');
+        const responseCode =
+          typeof info === 'object' && info !== null
+            ? smtpResponseCode(Reflect.get(info, 'response'))
+            : undefined;
+        if (acceptedRecipientMatches(info, to)) {
+          console.info('[email] Workspace invitation accepted by SMTP.', {
+            acceptedCount,
+            rejectedCount,
+            ...(responseCode === undefined ? {} : { smtpResponseCode: responseCode }),
+          });
+          return 'accepted';
+        }
+        const code =
+          rejectedCount > 0 || (responseCode !== undefined && responseCode >= 400)
+            ? 'EMAIL_DELIVERY_REJECTED'
+            : 'EMAIL_DELIVERY_UNKNOWN';
+        throw new ApiError(
+          503,
+          'The email provider did not confirm the invitation delivery.',
+          undefined,
+          code,
+        );
+      } catch (error) {
+        if (error instanceof ApiError) throw error;
+        console.warn('[email] Workspace invitation submission failed.', safeSmtpDiagnostic(error));
         throw new ApiError(
           503,
           'Email delivery is temporarily unavailable. Please try again later.',

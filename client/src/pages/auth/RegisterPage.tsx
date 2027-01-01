@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
 import { ArrowRight, Check, LoaderCircle } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthAlert, AuthInput, PasswordInput } from '@/components/auth/AuthInput';
 import { getAuthError, registerAccount } from '@/services/authApi';
 import { registerSchema, type RegisterValues } from './registerSchema';
@@ -11,6 +11,12 @@ import { isWithinBcryptInputLimit } from '@/utils/passwordPolicy';
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const locationState = location.state as {
+    invitationToken?: string;
+    invitationEmail?: string;
+  } | null;
+  const invitationToken = locationState?.invitationToken ?? window.location.hash.slice(1);
   const [formError, setFormError] = useState('');
   const mutation = useMutation({ mutationFn: registerAccount, gcTime: 0 });
   const {
@@ -22,8 +28,22 @@ export function RegisterPage() {
   } = useForm<RegisterValues>({
     resolver: zodResolver(registerSchema),
     mode: 'onTouched',
-    defaultValues: { name: '', email: '', password: '', confirmPassword: '' },
+    defaultValues: {
+      name: '',
+      email: locationState?.invitationEmail ?? '',
+      password: '',
+      confirmPassword: '',
+    },
   });
+  useLayoutEffect(() => {
+    if (window.location.hash) {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${window.location.search}`,
+      );
+    }
+  }, []);
   async function submitRegistration(values: RegisterValues) {
     try {
       const result = await mutation.mutateAsync({
@@ -36,7 +56,7 @@ export function RegisterPage() {
       resetField('confirmPassword');
       navigate('/verify-email', {
         replace: true,
-        state: { maskedEmail: result.maskedEmail },
+        state: { maskedEmail: result.maskedEmail, invitationToken },
       });
     } catch (error) {
       const authError = getAuthError(error, 'We could not create your account. Please try again.');
@@ -46,7 +66,7 @@ export function RegisterPage() {
       if (authError.accountCreated && authError.requiresEmailVerification) {
         navigate('/verify-email', {
           replace: true,
-          state: { maskedEmail: authError.maskedEmail },
+          state: { maskedEmail: authError.maskedEmail, invitationToken },
         });
         return;
       }

@@ -26,6 +26,8 @@ export const WORKSPACE_ROLE_PERMISSIONS = {
   VIEW: ['OWNER', 'ADMIN', 'MANAGER', 'MEMBER'],
   UPDATE: ['OWNER', 'ADMIN'],
   DELETE: ['OWNER'],
+  VIEW_TEAM: ['OWNER', 'ADMIN', 'MANAGER', 'MEMBER'],
+  MANAGE_TEAM: ['OWNER', 'ADMIN'],
 } as const satisfies Record<string, readonly WorkspaceRole[]>;
 
 export function requireWorkspaceMembership(req: Request, res: Response, next: NextFunction): void {

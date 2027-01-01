@@ -32,6 +32,7 @@ export function VerifyEmailPage() {
   const locationState = location.state as {
     maskedEmail?: string;
     deliveryAccepted?: boolean;
+    invitationToken?: string;
   } | null;
   const stateEmail = locationState?.maskedEmail;
   const [clock, setClock] = useState(() => Date.now());
@@ -86,7 +87,14 @@ export function VerifyEmailPage() {
       setVerified(true);
       window.setTimeout(() => {
         queryClient.setQueryData(authQueryKey, user);
-        navigate('/dashboard', { replace: true });
+        if (locationState?.invitationToken) {
+          navigate('/invitations/accept', {
+            replace: true,
+            state: { invitationToken: locationState.invitationToken },
+          });
+        } else {
+          navigate('/dashboard', { replace: true });
+        }
       }, 800);
     },
   });

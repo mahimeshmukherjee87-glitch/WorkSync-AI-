@@ -6,10 +6,13 @@ import helmet from 'helmet';
 import { createHealthRouter } from './routes/healthRoutes.js';
 import { createAuthRouter } from './routes/authRoutes.js';
 import { createWorkspaceRouter } from './routes/workspaceRoutes.js';
+import { createInvitationRouter } from './routes/invitationRoutes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { notFound } from './middlewares/notFound.js';
 import { requestLogger } from './middlewares/requestLogger.js';
 import type { DatabaseStatus } from './config/database.js';
+import type { PublicUser } from './services/authService.js';
+import type { WorkspaceTeamService } from './services/workspaceTeamService.js';
 
 interface AppOptions {
   clientUrl?: string;
@@ -17,6 +20,9 @@ interface AppOptions {
   apiRateLimit?: number;
   readDatabaseStatus?: () => DatabaseStatus;
   ensureWorkspaceIndexes?: () => Promise<void>;
+  ensureInvitationIndexes?: () => Promise<void>;
+  authenticate?: (accessToken: string) => Promise<PublicUser>;
+  teamService?: WorkspaceTeamService;
 }
 
 export function createApp(options: AppOptions = {}): Express {
@@ -65,6 +71,20 @@ export function createApp(options: AppOptions = {}): Express {
       nodeEnv: options.nodeEnv,
       readDatabaseStatus: options.readDatabaseStatus,
       ensureWorkspaceIndexes: options.ensureWorkspaceIndexes,
+      ensureInvitationIndexes: options.ensureInvitationIndexes,
+      authenticate: options.authenticate,
+      teamService: options.teamService,
+    }),
+  );
+  app.use(
+    '/api/invitations',
+    createInvitationRouter({
+      clientUrl: options.clientUrl,
+      nodeEnv: options.nodeEnv,
+      readDatabaseStatus: options.readDatabaseStatus,
+      ensureInvitationIndexes: options.ensureInvitationIndexes,
+      authenticate: options.authenticate,
+      teamService: options.teamService,
     }),
   );
   app.use(notFound);

@@ -60,6 +60,8 @@ const serverEnvSchema = z
     OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(60).default(60),
     OTP_MAX_ATTEMPTS: z.coerce.number().int().min(5).max(5).default(5),
     OTP_MAX_RESENDS: z.coerce.number().int().min(1).max(5).default(3),
+    INVITATION_EXPIRY_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+    INVITATION_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(60).max(86_400).default(300),
     SMTP_HOST: optionalText,
     SMTP_PORT: smtpPortSchema,
     SMTP_SECURE: smtpSecureSchema,

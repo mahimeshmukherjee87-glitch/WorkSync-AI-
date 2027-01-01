@@ -4,13 +4,13 @@
 
 GitHub repository: [`WorkSync-AI-`](https://github.com/mahimeshmukherjee87-glitch/WorkSync-AI-).
 
-WorkSync AI is an AI-powered project management and team collaboration platform built as a TypeScript MERN monorepo. Phases 1.2–1.4 established email/password authentication, one-time email verification, and session security. Phase 2.1 adds the secure workspace persistence and authorization backend; workspace frontend flows and later product modules remain planned.
+WorkSync AI is an AI-powered project management and team collaboration platform built as a TypeScript MERN monorepo. Phases 1.2 to 1.4 established email/password authentication, one-time email verification, and session security. Phase 2.1 added secure workspace persistence and authorization, Phase 2.2 added workspace frontend workflows, and Phase 2.3 adds team invitations and membership management.
 
-## Current status - Phase 2.1.2
+## Current status - Phase 2.3
 
-Phase 1.4 SMTP transporter verification succeeded, and Gmail accepted one authorized standalone test message (SMTP 250, one accepted recipient, zero rejected). Inbox receipt was not checked. A current browser run verified a returning verified-user login against a disposable replica set; the live registration-to-OTP workflow remains unverified in a browser. See [PHASE_1_4_REPORT.md](PHASE_1_4_REPORT.md) for the historical SMTP results and [PHASE_2_1_2_FINAL_REPORT.md](PHASE_2_1_2_FINAL_REPORT.md) for current closure evidence.
+Phase 2.3 implements workspace invitations, role-aware member administration, OTP-compatible invitation acceptance, and the `/team` frontend. See [PHASE_2_3_REPORT.md](PHASE_2_3_REPORT.md) for implementation and verification results. Automated invitation tests use mocked SMTP and an isolated disposable MongoDB replica set; they do not send real invitations or write to Atlas.
 
-Workspace stabilization is implemented. [PHASE_2_1_1_REPORT.md](PHASE_2_1_1_REPORT.md) preserves the historical result of six passing isolated MongoDB replica-set tests with an injected authentication verifier. Phase 2.1.2 adds index contract regression checks and real login-cookie authenticated CRUD tests on the disposable replica set. The current test, browser, security, and read-only Atlas index results are recorded in [PHASE_2_1_2_FINAL_REPORT.md](PHASE_2_1_2_FINAL_REPORT.md). The isolated CRUD and browser suites do not write to Atlas; live Atlas index readiness and authenticated CRUD remain unverified.
+Workspace index and authenticated CRUD readiness evidence remains in [PHASE_2_1_2_FINAL_REPORT.md](PHASE_2_1_2_FINAL_REPORT.md). Phase 2.2 workspace frontend behavior is recorded in [PHASE_2_2_REPORT.md](PHASE_2_2_REPORT.md).
 
 ### Implemented
 
@@ -33,6 +33,11 @@ Workspace stabilization is implemented. [PHASE_2_1_1_REPORT.md](PHASE_2_1_1_REPO
 - Workspace and membership persistence with workspace-scoped OWNER, ADMIN, MANAGER, and MEMBER roles; no global workspace role is stored on User.
 - Workspace creation atomically creates the workspace and its OWNER membership in one MongoDB transaction. Transaction-unavailable databases return a safe 503 instead of falling back to partial writes.
 - Workspace listing is restricted to active memberships and uses a paginated MongoDB aggregation. Workspace detail, update, and soft-delete operations resolve current membership and role server-side.
+- `/team` displays current API-backed members and invitation history for the selected workspace, with pagination, retryable loading/error states, and page-scoped member search.
+- Owners can invite Admin, Manager, and Member roles and manage all non-owner members. Admins can invite Manager and Member roles and manage only Manager/Member targets. Managers and Members can view active membership only.
+- Invitation tokens are generated with cryptographic randomness, SHA-256 digested in MongoDB, rotated on resend, limited by expiry and resend cooldown, and never returned in API responses. Email links carry the token in a URL fragment; frontend auth transitions hold it only in route/component memory.
+- Acceptance requires an authenticated, email-verified user whose normalized email matches the invitation. Accept/decline are one-time operations; acceptance creates or reactivates membership within a transaction. Removal marks membership `REMOVED` and retains the audit record.
+- Invitation indexes have an exact read-only readiness check. `verify:invitation-indexes` only lists and compares existing indexes; it never creates, modifies, or deletes them.
 
 ### Implemented authentication behaviors
 
@@ -49,13 +54,12 @@ Workspace stabilization is implemented. [PHASE_2_1_1_REPORT.md](PHASE_2_1_1_REPO
 
 ### Planned
 
-- Workspace frontend integration, membership management, and invitations.
 - Project, task, and team-member persistence and CRUD workflows.
 - Real-time collaboration, chat, and notifications.
 - Calendar and document workflows.
 - AI planning, task generation, analytics, and a RAG-based assistant.
 
-No project or task CRUD, sockets, AI provider integrations, vector search, Redis, payments, containers, or deployment setup are included in Phase 2.1.
+No project or task CRUD, sockets, AI provider integrations, vector search, Redis, payments, containers, or deployment setup are included in Phases 2.1 to 2.3.
 
 ## Technology stack
 
@@ -97,7 +101,7 @@ worksync-ai/
 └── README.md
 ```
 
-Authentication files are organized into reusable `client/src/components/auth`, `client/src/pages/auth`, and `client/src/hooks` modules, plus backend `server/src/models`, `server/src/services`, and `server/src/routes`. Workspace persistence and tenant authorization are implemented in the backend; workspace frontend workflows and project/task models remain out of scope.
+Authentication files are organized into reusable `client/src/components/auth`, `client/src/pages/auth`, and `client/src/hooks` modules, plus backend `server/src/models`, `server/src/services`, and `server/src/routes`. Workspace persistence, workspace UI, and team membership workflows are implemented; project/task models remain out of scope.
 
 ## Requirements and installation
 
@@ -214,7 +218,60 @@ Workspace records and membership records are separate. Membership is the only so
 
 The safe workspace DTO contains `id`, `name`, `slug`, `description`, `ownerId`, `createdAt`, `updatedAt`, and the caller's `role`. Errors use the shared `{ success: false, message, code }` format. Non-members receive 404 to avoid exposing workspace existence; members without the required role receive 403. Workspace authorization is resolved on every request from the active workspace and membership records; client-supplied roles and owner IDs are rejected. Update and delete operations repeat the role check inside their MongoDB transaction and increment the membership's `authorizationVersion` as a write fence. Any future role/status mutation must write that same membership document and increment the version inside a transaction. Ownership transfer must update both the workspace owner and old/new owner membership records in one transaction.
 
-The membership model has a unique `(workspaceId, userId)` index, active-user and active-workspace membership lookup indexes, a workspace-role lookup index, and a partial unique index allowing at most one active `OWNER` membership per workspace. Workspace creation enforces the matching `ownerId` and OWNER membership in the same transaction. Requests verify that the required workspace indexes already exist; this runtime check is read-only and returns `503 WORKSPACE_INDEXES_NOT_READY` if an index is missing or incompatible. It never builds or drops indexes on the application database. No membership creation, invitations, role-management, ownership-transfer, restoration, or permanent-delete endpoint is included in this phase.
+The membership model has a unique `(workspaceId, userId)` index, active-user and active-workspace membership lookup indexes, a workspace-role lookup index, and a partial unique index allowing at most one active `OWNER` membership per workspace. Workspace creation enforces the matching `ownerId` and OWNER membership in the same transaction. Requests verify that the required workspace indexes already exist; this runtime check is read-only and returns `503 WORKSPACE_INDEXES_NOT_READY` if an index is missing or incompatible. It never builds or drops indexes on the application database.
+
+### Team invitations and membership
+
+Membership permissions are checked again in the API on every request. Owners can invite and manage Admin, Manager, and Member roles; Admins can manage only Manager and Member targets; Managers and Members can view active members. Owners cannot be demoted or removed, and users cannot change their own role or remove themselves through these endpoints.
+
+| Method and path                                                      | Access                                      | Behavior                                                                                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/workspaces/:workspaceId/members?page=1&limit=20`           | Any active member                           | Lists active members with server-provided roles and pagination.                                                              |
+| `GET /api/workspaces/:workspaceId/invitations?page=1&limit=20`       | Owner or Admin                              | Lists invitation lifecycle and email delivery status.                                                                        |
+| `POST /api/workspaces/:workspaceId/invitations`                      | Owner or Admin                              | Body `{ "email": "person@example.test", "role": "MANAGER" }`; creates a cryptographically random invitation and sends email. |
+| `POST /api/workspaces/:workspaceId/invitations/:invitationId/resend` | Owner or Admin                              | Rotates the token and sends a new link after the configured cooldown.                                                        |
+| `DELETE /api/workspaces/:workspaceId/invitations/:invitationId`      | Owner or Admin                              | Revokes a pending invitation.                                                                                                |
+| `PATCH /api/workspaces/:workspaceId/members/:memberId`               | Owner or Admin                              | Body `{ "role": "MEMBER" }`; updates only a role allowed to the actor.                                                       |
+| `DELETE /api/workspaces/:workspaceId/members/:memberId`              | Owner or Admin                              | Soft-removes membership and retains its audit record.                                                                        |
+| `POST /api/invitations/preview`                                      | Invitation bearer link                      | Body `{ "token": "..." }`; returns invitation details and current status without changing invitation state.                  |
+| `POST /api/invitations/accept`                                       | Verified user and matching invitation email | Body `{ "token": "..." }`; transactionally creates/reactivates membership and consumes the invitation.                       |
+| `POST /api/invitations/decline`                                      | Verified user and matching invitation email | Body `{ "token": "..." }`; consumes the invitation once.                                                                     |
+
+`INVITATION_EXPIRY_HOURS` defaults to 24 and accepts values from 1 to 168. `INVITATION_RESEND_COOLDOWN_SECONDS` defaults to 300 and accepts values from 60 to 86400. Email delivery failures are stored as a safe status and return a sanitized 503. Tokens are stored only as SHA-256 digests, never appear in API DTOs, and are rotated on resend. Invitation links put the bearer token after `#` so browsers do not send it to the HTTP server in the request URL. The acceptance page removes the fragment from the visible location and carries the token only in memory through sign-in and OTP verification.
+
+The invitation collection is `workspaceinvitations`. Indexes are not built by application startup, API requests, tests against Atlas, or the verifier. A database administrator must review and apply the model contract through the normal database change process. First check duplicate keys and ensure the collection exists; then apply the three indexes below in the intended database:
+
+```javascript
+// Preflight: both result sets must be empty before creating unique indexes.
+db.workspaceinvitations.aggregate([
+  { $group: { _id: '$tokenDigest', count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } },
+]);
+db.workspaceinvitations.aggregate([
+  { $match: { status: 'PENDING' } },
+  { $group: { _id: { workspaceId: '$workspaceId', email: '$email' }, count: { $sum: 1 } } },
+  { $match: { count: { $gt: 1 } } },
+]);
+
+db.workspaceinvitations.createIndex(
+  { tokenDigest: 1 },
+  { unique: true, name: 'workspace_invitation_token_digest_unique' },
+);
+db.workspaceinvitations.createIndex(
+  { workspaceId: 1, status: 1, createdAt: -1, _id: -1 },
+  { name: 'workspace_invitation_status_recent' },
+);
+db.workspaceinvitations.createIndex(
+  { workspaceId: 1, email: 1 },
+  {
+    unique: true,
+    name: 'workspace_invitation_pending_email_unique',
+    partialFilterExpression: { status: 'PENDING' },
+  },
+);
+```
+
+After the approved migration, `npm run verify:invitation-indexes --workspace server` only reads index metadata and reports required, present, missing, or incompatible indexes. It does not repair the database. Do not point migration commands at a live database without a separately reviewed change.
 
 To prepare indexes deliberately, use a separate URI and explicit database confirmation. This command does not read `server/.env`, only creates missing indexes, and requires an additional explicit opt-in for remote hosts:
 
@@ -276,7 +333,7 @@ await api(`/${workspace.id}`, {
 await api(`/${workspace.id}`, { method: 'DELETE' });
 ```
 
-Sign out and request `GET /api/workspaces` to confirm the endpoint returns 401. A role-specific membership test requires a disposable database fixture because this phase intentionally exposes no membership-creation API.
+The workspace smoke test covers workspace routes only. Team invitation and member authorization behavior is tested against an isolated disposable replica set; do not run write-based acceptance tests against a shared database without separate approval.
 
 ### SMTP setup
 
@@ -308,7 +365,7 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'
 
 Run the command three times and assign each output to a different secret. The local `server/.env` was preserved; only missing authentication secret entries were appended. Never commit that file or copy its secret values into `server/.env.example`.
 
-Additional values are `JWT_ACCESS_EXPIRES_IN` (`15m`), `JWT_REFRESH_EXPIRES_IN` (`7d`), `OTP_EXPIRY_MINUTES` (`5`), `OTP_RESEND_COOLDOWN_SECONDS` (`60`), `OTP_MAX_ATTEMPTS` (`5`), and `OTP_MAX_RESENDS` (`3`). Production startup requires MongoDB and all three authentication secrets. SMTP is optional for server startup; when it is unavailable, the account remains unverified, no session is created, and the API returns a recovery challenge rather than claiming an email was sent.
+Additional authentication values are `JWT_ACCESS_EXPIRES_IN` (`15m`), `JWT_REFRESH_EXPIRES_IN` (`7d`), `OTP_EXPIRY_MINUTES` (`5`), `OTP_RESEND_COOLDOWN_SECONDS` (`60`), `OTP_MAX_ATTEMPTS` (`5`), and `OTP_MAX_RESENDS` (`3`). Invitation settings are `INVITATION_EXPIRY_HOURS` (`24`, range 1 to 168) and `INVITATION_RESEND_COOLDOWN_SECONDS` (`300`, range 60 to 86400). Production startup requires MongoDB and all three authentication secrets. SMTP is optional for server startup; when it is unavailable, the account remains unverified, no session is created, and the API returns a recovery challenge rather than claiming an email was sent.
 
 ### `GET /api/health`
 
@@ -340,7 +397,7 @@ Errors use JSON with `success: false`, a human-readable `message`, and a stable 
 - Production error responses do not include stacks or internal error messages.
 - `.gitignore` protects local environment files while keeping safe `.env.example` templates trackable. It excludes dependency folders, build output, coverage, logs, archives, database files, browser state, generated screenshots and recordings, and local capture utilities. `.prettierignore` also skips these local and generated files during formatting checks.
 - A project archive was previously shared with local environment data. Rotate any MongoDB credentials, SMTP App Password, JWT secrets, and OTP HMAC secret that may have been exposed. Never paste the replacements into source control or reports.
-- Workspace authorization is implemented for the Phase 2.1 endpoints. Workspace frontend flows, invitations, role management, and project/task business data are not implemented. Existing Phase 1.2–1.4 authentication and session behavior remains in place.
+- Workspace and team authorization are enforced by server-side membership lookups and transaction write fences. Frontend role checks only control presentation. Invitation acceptance still requires the existing verified-user HttpOnly-cookie session; it does not bypass login or OTP. Credential rotation remains a separate outstanding security task.
 
 ## Development and verification commands
 
@@ -382,7 +439,7 @@ Never develop ordinary changes directly on `main`. Check the working tree, fetch
 
 ## Platform notes and limitations
 
-The workspace scripts and Vite aliases use Node APIs and URL-based paths intended for supported Windows and Linux systems. Use the Node and npm versions above. The WASM Rollup alias is retained for managed environments that restrict native add-ons. IP/account HTTP rate limiters use in-memory state and are intended for this single-process setup; per-user OTP attempt and send counters persist in MongoDB. Dashboard project, task, and analytics data remains demonstration data. Workspace frontend integration, member lifecycle APIs, production deployment, and full browser automation remain out of scope; see the Phase 2.1.2 report for actual visual verification status.
+The workspace scripts and Vite aliases use Node APIs and URL-based paths intended for supported Windows and Linux systems. Use the Node and npm versions above. The WASM Rollup alias is retained for managed environments that restrict native add-ons. IP/account HTTP rate limiters use in-memory state and are intended for this single-process setup; per-user OTP attempt and send counters persist in MongoDB. Dashboard project, task, and analytics data remains demonstration data. Production deployment and full browser automation remain out of scope; see the Phase 2.3 report for actual verification status.
 
 ## Roadmap
 
@@ -394,8 +451,9 @@ The workspace scripts and Vite aliases use Node APIs and URL-based paths intende
 6. **Phase 2.1 - Workspace backend:** workspace persistence, transactional owner membership, tenant-scoped listing, and workspace role authorization (implemented; see [PHASE_2_1_REPORT.md](PHASE_2_1_REPORT.md)).
 7. **Phase 2.1.1 - Workspace stabilization:** implemented; [PHASE_2_1_1_REPORT.md](PHASE_2_1_1_REPORT.md) records six historical isolated MongoDB integration tests with an injected verifier.
 8. **Phase 2.1.2 - Backend readiness:** compound index contracts, current isolated real-auth CRUD coverage, read-only application database index diagnostics, and CI status are recorded in [PHASE_2_1_2_REPORT.md](PHASE_2_1_2_REPORT.md). No live Atlas CRUD writes are part of this phase.
-9. **Phase 2.2 - Workspace frontend:** workspace selection and creation flows, then membership lifecycle features (planned).
-10. **Phase 3 - Projects and tasks:** planning, lifecycle, assignments, comments, and activity history.
-11. **Phase 4 - Collaboration:** real-time chat, notifications, shared calendar, and documents.
-12. **Phase 5 - AI workflows:** planning assistant, assignment suggestions, risk insights, and reports.
-13. **Phase 6 - Knowledge assistant:** document ingestion, RAG, and vector search.
+9. **Phase 2.2 - Workspace frontend:** workspace selection, creation, details, editing, and soft deletion ([PHASE_2_2_REPORT.md](PHASE_2_2_REPORT.md)).
+10. **Phase 2.3 - Team and membership:** invitation email lifecycle, acceptance/decline, membership administration, and role-based UI ([PHASE_2_3_REPORT.md](PHASE_2_3_REPORT.md)).
+11. **Phase 3 - Projects and tasks:** planning, lifecycle, assignments, comments, and activity history.
+12. **Phase 4 - Collaboration:** real-time chat, notifications, shared calendar, and documents.
+13. **Phase 5 - AI workflows:** planning assistant, assignment suggestions, risk insights, and reports.
+14. **Phase 6 - Knowledge assistant:** document ingestion, RAG, and vector search.
